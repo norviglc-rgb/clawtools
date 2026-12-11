@@ -15,7 +15,7 @@ function npm(args,cwd){
 try{
   const [built]=JSON.parse(npm(['pack','--json','--offline','--ignore-scripts','--pack-destination',temp],root));
   assert.equal(built.name,'clawtools');
-  for(const {path:p} of built.files) assert.match(p,/^(?:package\.json|LICENSE|README(?:_zh-CN)?\.md|src\/(cli|config)\.mjs|examples\/openclaw\.json)$/);
+  for(const {path:p} of built.files) assert.match(p,/^(?:package\.json|LICENSE|README(?:_zh-CN)?\.md|ROADMAP\.md|SECURITY\.md|guide\/native-compatibility\.md|src\/(cli|config|native)\.mjs|examples\/openclaw\.json)$/);
   const consumer=path.join(temp,'consumer');mkdirSync(consumer);
   npm(['install','--offline','--ignore-scripts','--no-audit','--no-fund','--no-package-lock','--prefix',consumer,path.join(temp,built.filename)],temp);
   const pkg=JSON.parse(readFileSync(path.join(consumer,'node_modules','clawtools','package.json')));

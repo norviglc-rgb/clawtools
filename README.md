@@ -18,13 +18,28 @@ node src/cli.mjs apply --config "$work/config.json" --plan "$work/plan.json"
 node src/cli.mjs compare --config examples/openclaw.json --against "$work/config.json"
 ```
 
-Expected: the primary changes from `lab/small` to `lab/large`. A second application of the old plan fails with a conflict; create a new plan instead. Neither model is contacted. For a local installation without trusting a published package name: `npm pack --ignore-scripts`, then `npm install --global --ignore-scripts ./clawtools-0.2.0.tgz`.
+Expected: the primary changes from `lab/small` to `lab/large`. A second application of the old plan fails with a conflict; create a new plan instead. Neither model is contacted. For a local installation without trusting a published package name: `npm pack --ignore-scripts`, then `npm install --global --ignore-scripts ./clawtools-0.3.0.tgz`.
+
+## For JSON5, includes, or a native deployment
+
+Use `inspect-native` when OpenClaw itself is installed. It reads the selected configuration through OpenClaw rather than pretending the offline parser knows the effective configuration:
+
+```sh
+node src/cli.mjs inspect-native --config /absolute/path/to/openclaw.json --json
+# With a specific trusted installation (also the recommended npm route on Windows):
+node src/cli.mjs inspect-native --config /absolute/path/to/openclaw.json --native-bin /absolute/path/to/node_modules/openclaw/openclaw.mjs --json
+```
+
+This is an **explicit read-only integration**: it invokes the installed CLI to validate the file and read the default primary and fallback settings. Provider IDs in this output are derived from selections; they are **not** a complete vendor model list or a test of credentials. Native OpenClaw resolves JSON5 and includes. The adapter returns a small projection instead of dumping the raw native result, URLs, headers or validation messages. Runtime secrets and unrelated environment variables are not forwarded. Deployment-specific settings requiring those variables may validate differently; the adapter does not search for secrets or turn validation failures into a positive result.
+
+See the [native compatibility record](guide/native-compatibility.md) for the observed upstream behavior and its limits. Include files may change between native calls; this is not a transaction over the whole include tree. A native install is optional, not bundled. When passing the official JS entry, the Node interpreter must also meet that upstream release’s requirements (for 2026.12.8: Node >=24.16 and <25, or >=26.1). Only select an executable/entry point and configuration you trust. Scripts and profiles belonging to another user are not an inspection sandbox. `inspect-native` never invokes `models status --probe`, a Gateway, a fallback test, or a write command. To test this path end-to-end on synthetic data, set `CLAWTOOLS_OPENCLAW_BIN` to the native entry and run `npm run smoke:native`.
 
 ## Command contract
 
 | Command | Result | Writes |
 | --- | --- | --- |
 | `inspect [--config FILE]` | Primary model, declared provider/model IDs, path and fingerprint | None |
+| `inspect-native --config FILE [--native-bin PATH]` | Native validation and selected defaults, including JSON5/includes | No config changes |
 | `compare --config A --against B` | Differences between two local inventories; not an arbitrary file diff | None |
 | `plan --config FILE --model PROVIDER/ID [--out NEW_FILE]` | From/to, path and fingerprint; fails on undeclared target or unrecognized policy | Optional new plan file; never overwrites an existing one |
 | `apply --config FILE --plan PLAN` | Revalidates the target and snapshot, then changes only the primary model | One explicitly named configuration, if different |
@@ -34,7 +49,7 @@ Add `--json` for a `clawtools.v1` record. Success uses stdout; failure uses stde
 ## Where it fits
 
 - **Local declarations, not the live catalog.** An ID in the file does not prove installed model availability, working credentials, connectivity or effective runtime policy. Use [OpenClaw model configuration](https://docs.openclaw.ai/gateway/config-agents/models) and the native CLI when you need the resolved catalog or live validation.
-- **Plain, strict JSON only.** OpenClaw also supports JSON5 and `$include`. Input limits: 8 MiB, depth 128 and 250,000 syntax nodes. We refuse unsupported syntax rather than risk losing comments, external file boundaries or precedence. Use [native configuration commands](https://docs.openclaw.ai/cli/config) there. Unsupported files are not rewritten. Changes preserve other bytes, including formatting and fallbacks.
+- **Plain, strict JSON only.** OpenClaw also supports JSON5 and `$include`. Input limits: 8 MiB, depth 128 and 250,000 syntax nodes. The offline write path refuses unsupported syntax rather than risk losing comments, external file boundaries or precedence. Use [native configuration commands](https://docs.openclaw.ai/cli/config) there. Unsupported files are not rewritten. Changes preserve other bytes, including formatting and fallbacks.
 - **Writes require a Linux, caller-owned `0600` single-link file, owner-controlled parent, trusted non-symlink ancestors and a recognized local POSIX filesystem** (ext family, btrfs, XFS, tmpfs/ramfs, overlayfs or F2FS). On macOS, Windows, network filesystems or systems requiring special ACL/xattr/SELinux preservation, use native OpenClaw for writes. Inspection, comparison and planning are independent of write support. Do not chmod production files just to make a check pass: a custom ACL or shared ownership may be intentional.
 - **Read-only and Nix modes stay read-only.** `OPENCLAW_CONFIG_READONLY=1` or `OPENCLAW_NIX_MODE=1` prevents changed writes. Inspection, preview and exact no-ops remain available.
 - **Conflict detection is not a transaction with other applications.** ClawTools serializes its own writers and rechecks the snapshot before replacement. Close other configuration editors while applying; no portable POSIX primitive coordinates independent writers. A crash may leave a lock: inspect the owner before considering recovery. `directorySynced: false` means the rename succeeded but crash durability of its directory entry was not confirmed. Reinspect before retrying.
@@ -46,6 +61,8 @@ Add `--json` for a `clawtools.v1` record. Success uses stdout; failure uses stde
 npm ci --offline --ignore-scripts
 npm run check
 ```
+
+A green GitHub Actions run also provides a `clawtools-npm-tarball` artifact with a tarball and SHA256SUMS. From its extracted directory, run `sha256sum -c SHA256SUMS` (or `shasum -a 256 -c SHA256SUMS` on macOS) and `npm install --global --ignore-scripts ./clawtools-0.3.0.tgz`. No npm registry publication is implied.
 
 The package smoke check builds the tarball, installs that tarball into a fresh consumer and runs its generated `clawtools` executable on synthetic data. Local unit/CLI tests use no accounts. A green build is not a provider connectivity test.
 
