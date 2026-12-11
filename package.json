@@ -1,57 +1,13 @@
 {
   "name": "clawtools",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
-  "description": "OpenClaw installation, configuration, and management tool",
+  "description": "Inspect, compare and safely change local OpenClaw model configuration",
   "license": "MIT",
-  "author": "",
-  "repository": {
-    "type": "git",
-    "url": ""
-  },
-  "keywords": [
-    "openclaw",
-    "cli",
-    "tui",
-    "openclaw-manager"
-  ],
-  "bin": {
-    "clawtools": "./bin/cli/index.js"
-  },
-  "scripts": {
-    "build": "tsc && node scripts/fix-imports.js",
-    "start": "node ./bin/cli/index.js",
-    "dev": "npm run build && node ./bin/cli/index.js",
-    "postinstall": "npm audit --audit-level=high || npm audit fix --force",
-    "typecheck": "tsc --noEmit",
-    "lint": "echo 'No lint configured' && exit 0"
-  },
-  "dependencies": {
-    "adm-zip": "^0.5.16",
-    "better-sqlite3": "^11.10.0",
-    "chalk": "^4.1.2",
-    "diff": "^5.2.0",
-    "fast-glob": "^3.3.2",
-    "flexsearch": "^0.7.43",
-    "ink": "^4.4.1",
-    "node-fetch": "^2.7.0",
-    "react": "^18.2.0",
-    "semver": "^7.6.3",
-    "tar": "^7.5.13",
-    "tsx": "^4.21.0",
-    "ws": "^8.18.0"
-  },
-  "devDependencies": {
-    "@types/adm-zip": "^0.5.5",
-    "@types/better-sqlite3": "^7.6.11",
-    "@types/diff": "^5.2.2",
-    "@types/node": "^22.10.2",
-    "@types/react": "^18.2.0",
-    "@types/tar": "^6.1.13",
-    "@types/ws": "^8.5.12",
-    "typescript": "^5.7.2"
-  },
-  "engines": {
-    "node": ">=20.0.0"
-  }
+  "repository": {"type": "git", "url": "https://github.com/norviglc-rgb/clawtools.git"},
+  "bin": {"clawtools": "./src/cli.mjs"},
+  "engines": {"node": ">=20"},
+  "files": ["src/", "examples/", "README.md", "README_zh-CN.md", "LICENSE"],
+  "scripts": {"start": "node src/cli.mjs", "test": "node --test", "smoke": "node scripts/package-smoke.mjs", "check": "npm test && npm run smoke"},
+  "keywords": ["openclaw","cli","configuration","local-first"]
 }

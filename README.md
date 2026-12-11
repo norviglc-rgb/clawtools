@@ -1,66 +1,52 @@
 # ClawTools
 
-OpenClaw 安装、配置与管理套件
+**Review and change the primary model in a local OpenClaw configuration, without sending the file or its credentials anywhere.** [中文说明](README_zh-CN.md)
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Node.js Version](https://img.shields.io/badge/node-%3E%3D%2020.0.0-brightgreen)](package.json)
+What would change if you switched from `lab/small` to `lab/large`? ClawTools inventories references declared in the file, compares two configurations, and gives you a plan you can review before writing. No provider calls, installation hooks, network access or runtime dependencies are needed to run it. Requires Node.js 20 or newer.
 
-## 功能特性
+## Try it on a copy (Linux)
 
-- **一键安装** - 一条命令安装 OpenClaw
-- **多版本支持** - 可选择 Stable（稳定版）、Beta（测试版）或 Dev（开发版）通道
-- **Provider 管理** - 配置 API 提供商（OpenAI、Anthropic、MiniMax、智谱）
-- **系统诊断** - 运行系统检查并修复常见问题
-- **备份与恢复** - 保护您的 OpenClaw 配置
-- **文档搜索** - 离线搜索 OpenClaw 文档
+From this checkout:
 
-## 支持的平台
-
-- Windows (PowerShell)
-- Linux (Ubuntu、Debian、CentOS)
-- macOS
-- WSL (Windows Subsystem for Linux)
-- Docker
-
-## 快速开始
-
-### 安装
-
-```bash
-# Linux/macOS/WSL
-curl -fsSL https://raw.githubusercontent.com/norviglc-rgb/clawtools/master/scripts/install.sh | bash
-
-# Windows (PowerShell)
-iwr -useb https://raw.githubusercontent.com/norviglc-rgb/clawtools/master/scripts/install.ps1 | iex
+```sh
+node src/cli.mjs inspect --config examples/openclaw.json
+work=$(mktemp -d); work=$(cd "$work" && pwd -P)
+cp examples/openclaw.json "$work/config.json" && chmod 600 "$work/config.json"
+node src/cli.mjs plan --config "$work/config.json" --model lab/large --out "$work/plan.json"
+cat "$work/plan.json"                 # the plan, not the configuration
+node src/cli.mjs apply --config "$work/config.json" --plan "$work/plan.json"
+node src/cli.mjs compare --config examples/openclaw.json --against "$work/config.json"
 ```
 
-### 使用
+Expected: the primary changes from `lab/small` to `lab/large`. A second application of the old plan fails with a conflict; create a new plan instead. Neither model is contacted. For a local installation without trusting a published package name: `npm pack --ignore-scripts`, then `npm install --global --ignore-scripts ./clawtools-0.2.0.tgz`.
 
-```bash
-clawtools
+## Command contract
+
+| Command | Result | Writes |
+| --- | --- | --- |
+| `inspect [--config FILE]` | Primary model, declared provider/model IDs, path and fingerprint | None |
+| `compare --config A --against B` | Differences between two local inventories; not an arbitrary file diff | None |
+| `plan --config FILE --model PROVIDER/ID [--out NEW_FILE]` | From/to, path and fingerprint; fails on undeclared target or unrecognized policy | Optional new plan file; never overwrites an existing one |
+| `apply --config FILE --plan PLAN` | Revalidates the target and snapshot, then changes only the primary model | One explicitly named configuration, if different |
+
+Add `--json` for a `clawtools.v1` record. Success uses stdout; failure uses stderr. Exit `0` success, `1` failure, `2` usage, `3` conflict. `clawtools help --json` describes the interface. Only `inspect` has a default config lookup: `OPENCLAW_CONFIG_PATH`, then `OPENCLAW_STATE_DIR/openclaw.json`, then the selected `OPENCLAW_PROFILE` under `OPENCLAW_HOME` or the normal home (default `~/.openclaw/openclaw.json`). If your setup uses a custom native launcher, use `openclaw config file` and pass the reported path explicitly.
+
+## Where it fits
+
+- **Local declarations, not the live catalog.** An ID in the file does not prove installed model availability, working credentials, connectivity or effective runtime policy. Use [OpenClaw model configuration](https://docs.openclaw.ai/gateway/config-agents/models) and the native CLI when you need the resolved catalog or live validation.
+- **Plain, strict JSON only.** OpenClaw also supports JSON5 and `$include`. Input limits: 8 MiB, depth 128 and 250,000 syntax nodes. We refuse unsupported syntax rather than risk losing comments, external file boundaries or precedence. Use [native configuration commands](https://docs.openclaw.ai/cli/config) there. Unsupported files are not rewritten. Changes preserve other bytes, including formatting and fallbacks.
+- **Writes require a Linux, caller-owned `0600` single-link file, owner-controlled parent, trusted non-symlink ancestors and a recognized local POSIX filesystem** (ext family, btrfs, XFS, tmpfs/ramfs, overlayfs or F2FS). On macOS, Windows, network filesystems or systems requiring special ACL/xattr/SELinux preservation, use native OpenClaw for writes. Inspection, comparison and planning are independent of write support. Do not chmod production files just to make a check pass: a custom ACL or shared ownership may be intentional.
+- **Read-only and Nix modes stay read-only.** `OPENCLAW_CONFIG_READONLY=1` or `OPENCLAW_NIX_MODE=1` prevents changed writes. Inspection, preview and exact no-ops remain available.
+- **Conflict detection is not a transaction with other applications.** ClawTools serializes its own writers and rechecks the snapshot before replacement. Close other configuration editors while applying; no portable POSIX primitive coordinates independent writers. A crash may leave a lock: inspect the owner before considering recovery. `directorySynced: false` means the rename succeeded but crash durability of its directory entry was not confirmed. Reinspect before retrying.
+- Plans may contain model names, file paths, and fingerprints. Keep them local. They do not contain provider credentials or the raw config. Do not post production diagnostic files in public issues.
+
+## Reproduce the checks
+
+```sh
+npm ci --offline --ignore-scripts
+npm run check
 ```
 
-## 系统要求
+The package smoke check builds the tarball, installs that tarball into a fresh consumer and runs its generated `clawtools` executable on synthetic data. Local unit/CLI tests use no accounts. A green build is not a provider connectivity test.
 
-- Node.js 20+（如未安装会自动安装）
-- npm 或 pnpm
-
-## 文档
-
-更多文档请访问 [docs](./docs/) 目录。
-
-## 参与贡献
-
-欢迎贡献！请参阅 [CONTRIBUTING.md](CONTRIBUTING.md) 了解贡献指南。
-
-## 安全
-
-如果您发现安全漏洞，请参阅 [SECURITY.md](SECURITY.md) 了解报告指南。
-
-## 许可证
-
-本项目采用 MIT 许可证 - 详见 [LICENSE](LICENSE)。
-
-## 相关项目
-
-- [OpenClaw](https://github.com/openclaw/openclaw) - 本工具管理的 AI 助手
+The former TypeScript/TUI prototype is preserved under `legacy/v0.1/` for reference. Its installer, cloud catalog, provider probes and maintenance scripts are not part of this package. See [ROADMAP](ROADMAP.md) and [SECURITY](SECURITY.md).

@@ -1,0 +1,15 @@
+{
+  "models": {
+    "providers": {
+      "lab": {
+        "baseUrl": "http://127.0.0.1:8080/v1",
+        "api": "openai-completions",
+        "models": [
+          {"id": "small", "name": "Small (example)"},
+          {"id": "large", "name": "Large (example)"}
+        ]
+      }
+    }
+  },
+  "agents": {"defaults": {"model": {"primary": "lab/small", "fallbacks": ["lab/large"]}}}
+}
