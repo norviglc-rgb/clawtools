@@ -114,6 +114,29 @@ console.log(JSON.stringify({nativeLoaded:status.loaded===true,nativeReason:code(
     nativeReason:safeCode(p?.nativeReason),guard:p?.guard?.ok===true?{ok:true,expectedContents:p.guard.expectedContents===true}:p?.guard?.ok===false?{ok:false,reason:safeCode(p.guard.reason),errorCode:safeCode(p.guard.errorCode)}:null};
   summary.plain={validate:validate(plain),read:get(plain),projection:project(plain)};
   summary.include={validate:validate(root),read:get(root),projection:project(root)};
+  // Compare the OS-native canonical spelling to the existing path without
+  // changing any include policy. Verify both spellings name the exact same
+  // physical synthetic directory and files before running the direct A/B.
+  const originalRoot=fs.realpathSync(root), nativeRoot=fs.realpathSync.native(root);
+  const originalParent=path.dirname(originalRoot), nativeParent=path.dirname(nativeRoot);
+  const originalInclude=path.join(originalParent,path.basename(included)),nativeInclude=path.join(nativeParent,path.basename(included));
+  const exact=(a,b)=>{
+    const x=fs.statSync(a,{bigint:true}),y=fs.statSync(b,{bigint:true});
+    return {deviceNonzero:x.dev!==0n&&y.dev!==0n,inodeNonzero:x.ino!==0n&&y.ino!==0n,
+      deviceMatches:x.dev===y.dev,inodeMatches:x.ino===y.ino};
+  };
+  const identity={parent:exact(originalParent,nativeParent),root:exact(originalRoot,nativeRoot),include:exact(originalInclude,nativeInclude)};
+  const samePhysical=Object.values(identity).every(v=>Object.values(v).every(Boolean));
+  function outcome(file){
+    const validation=validate(file),read=get(file);
+    return {validationPassed:validation.exit===0&&validation.valid===true,
+      includeBoundary:validation.issues.includes('include-boundary'),
+      readPassed:read.exit===0&&read.expectedSelection===true};
+  }
+  summary.canonicalAB={spellingsDiffer:originalRoot!==nativeRoot,parentSpellingsDiffer:originalParent!==nativeParent,
+    identity,samePhysical,skipped:!samePhysical};
+  if(samePhysical)Object.assign(summary.canonicalAB,{original:outcome(originalRoot),native:outcome(nativeRoot)});
+
   summary.sourceUnchanged=inputs.map(hash).every((v,i)=>v===before[i]) && fs.readdirSync(sourceDir).length===inputs.length;
   console.log(JSON.stringify(summary,null,2));
 }catch{console.error('Diagnostic could not complete; no child output retained.');process.exitCode=1;}
