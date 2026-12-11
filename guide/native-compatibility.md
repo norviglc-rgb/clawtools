@@ -2,7 +2,7 @@
 
 ## What we ran
 
-An isolated installation of the official `openclaw@2026.12.8` npm tarball, without optional dependencies or lifecycle scripts, under Linux/Node 24.24.0. The command reported version 2026.12.8. Sample files were authored specifically for this experiment. No production home, provider credentials or running gateway were used. The upstream install was about 622 MB locally; ClawTools does not bundle it.
+An isolated installation of the official `openclaw@2026.12.8` npm tarball, without optional dependencies or lifecycle scripts, under Linux/Node 24.24.0. The command reported version 2026.12.8. The npm lock recorded integrity `sha512-2UpieT7ZfK0gd+hOV25iZeLU1m2+UN0DR0CZyZx28GfTdMK0Wel8326LGniwFp7bao5O+y1xQDCf6570oEB6EA==`. Upstream requires Node >=24.16 and <25, or >=26.1. Sample files were authored specifically for this experiment. No production home, provider credentials or running gateway were used. The upstream install was about 622 MB locally; ClawTools does not bundle it.
 
 | Question | Upstream experiment | Observed |
 | --- | --- | --- |

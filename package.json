@@ -1,13 +1,40 @@
 {
   "name": "clawtools",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "type": "module",
   "description": "Inspect, compare and safely change local OpenClaw model configuration",
   "license": "MIT",
-  "repository": {"type": "git", "url": "https://github.com/norviglc-rgb/clawtools.git"},
-  "bin": {"clawtools": "./src/cli.mjs"},
-  "engines": {"node": ">=20"},
-  "files": ["src/", "examples/", "README.md", "README_zh-CN.md", "LICENSE"],
-  "scripts": {"start": "node src/cli.mjs", "test": "node --test", "smoke": "node scripts/package-smoke.mjs", "check": "npm test && npm run smoke"},
-  "keywords": ["openclaw","cli","configuration","local-first"]
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/norviglc-rgb/clawtools.git"
+  },
+  "bin": {
+    "clawtools": "./src/cli.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "src/",
+    "examples/",
+    "README.md",
+    "README_zh-CN.md",
+    "LICENSE",
+    "guide/",
+    "ROADMAP.md",
+    "SECURITY.md"
+  ],
+  "scripts": {
+    "start": "node src/cli.mjs",
+    "test": "node --test",
+    "smoke": "node scripts/package-smoke.mjs",
+    "check": "npm test && npm run smoke",
+    "smoke:native": "node scripts/native-smoke.mjs"
+  },
+  "keywords": [
+    "openclaw",
+    "cli",
+    "configuration",
+    "local-first"
+  ]
 }

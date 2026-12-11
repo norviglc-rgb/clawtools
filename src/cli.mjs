@@ -3,12 +3,14 @@ import { constants } from 'node:fs';
 import { open, lstat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { inspectNativeConfig, NativeError } from './native.mjs';
 import { applyPrimaryModel, inspectConfig, planPrimaryModel, ConfigError } from './config.mjs';
 
 const spec = {
   schema: 'clawtools.v1',
-  version: '0.2.0',
+  version: '0.3.0',
   commands: {
+    'inspect-native': 'Ask an installed OpenClaw CLI to parse the selected profile and validate the source; no model availability probe.',
     inspect: 'Inventory model IDs declared in a local OpenClaw config; never contacts providers.',
     compare: 'Compare two declared model inventories and their primary selections.',
     plan: 'Preview a primary-model change. Use --out FILE to save a new plan.',
@@ -20,9 +22,10 @@ const spec = {
   inspectSelection: ['--config', 'OPENCLAW_CONFIG_PATH', 'OPENCLAW_STATE_DIR/openclaw.json', 'OPENCLAW_HOME or OS home with OPENCLAW_PROFILE'],
   json: 'One JSON record on stdout for success; on stderr for failure. No logs on success.'
 };
-const help = `ClawTools 0.2 · local OpenClaw model configuration
+const help = `ClawTools 0.3 · local OpenClaw model configuration
 
   clawtools inspect [--config FILE] [--json]
+  clawtools inspect-native --config FILE [--native-bin OPENCLAW] [--json]
   clawtools compare --config FILE --against FILE [--json]
   clawtools plan --config FILE --model PROVIDER/MODEL [--out NEW_FILE] [--json]
   clawtools apply --config FILE --plan FILE [--json]
@@ -44,7 +47,7 @@ class CliError extends Error {
 }
 const usage = msg => { throw new CliError('USAGE', msg, 2); };
 const flags = {
-  inspect: ['config','json'], compare: ['config','against','json'],
+  'inspect-native': ['config','native-bin','json'], inspect: ['config','json'], compare: ['config','against','json'],
   plan: ['config','model','out','json'], apply: ['config','plan','json'],
   help: ['json'], version: ['json']
 };
@@ -61,7 +64,7 @@ function parse(args) {
     else if(!rest[i+1] || rest[i+1].startsWith('--')) usage('Missing option value. Run clawtools help.');
     else opts[key] = rest[++i];
   }
-  const needs = {compare:['config','against'],plan:['config','model'],apply:['config','plan']}[command] ?? [];
+  const needs = {'inspect-native':['config'],compare:['config','against'],plan:['config','model'],apply:['config','plan']}[command] ?? [];
   for (const key of needs) if (!opts[key]) usage('Missing required --'+key+'. Run clawtools help.');
   return {command,opts};
 }
@@ -130,6 +133,7 @@ function human(command,r) {
   const safe = s => JSON.stringify(s); // Escape embedded control characters in human output.
   if(command==='help') return help;
   if(command==='version') return spec.version+'\n';
+  if(command==='inspect-native') return 'Configuration: '+safe(r.path)+'\nResolved by OpenClaw '+safe(r.nativeVersion)+'; configuration valid.\nPrimary: '+safe(r.primary)+'\nFallbacks: '+r.fallbacks.map(safe).join(', ')+'\nProvider connectivity: not tested.\n';
   if(command==='inspect') return 'Configuration: '+safe(r.path)+'\nPrimary: '+safe(r.primary)+'\nDeclared model references ('+r.modelReferences.length+'):\n'+r.modelReferences.map(x=>'  '+safe(x)+'\n').join('');
   if(command==='compare') return 'Primary: '+safe(r.primary.from)+' → '+safe(r.primary.to)+'\n'+r.added.map(x=>'+ '+safe(x)+'\n').join('')+r.removed.map(x=>'- '+safe(x)+'\n').join('')+(r.equal?'No differences in the declared inventory or primary.\n':'');
   if(command==='plan') return 'Preview only; configuration unchanged.\nPrimary: '+safe(r.primary.from)+' → '+safe(r.primary.to)+'\n'+(r.changed?'Change planned.\n':'Already selected.\n');
@@ -142,6 +146,7 @@ try {
   let r;
   if(command==='help') r=spec;
   else if(command==='version') r={version:spec.version};
+  else if(command==='inspect-native') r=await inspectNativeConfig(selected,{executable:opts['native-bin']});
   else if(command==='inspect') {
     try { r=await inspectConfig(selected); }
     catch (err) {
@@ -164,7 +169,7 @@ try {
   }
   process.stdout.write(opts.json ? format(record(command,r)) : human(command,r));
 } catch(err) {
-  const known=err instanceof CliError || err instanceof ConfigError;
+  const known=err instanceof CliError || err instanceof ConfigError || err instanceof NativeError;
   const code=known?err.code:'INTERNAL'; const msg=known?err.message:'Operation failed. No diagnostic file contents are emitted.';
   process.exitCode=err instanceof CliError?err.exit:((/CONFLICT|CHANGED|STALE|LOCK/.test(code))?3:1);
   process.stderr.write(raw.includes('--json')?format({schema:spec.schema,error:{code,message:msg}}):code+': '+msg+'\n');

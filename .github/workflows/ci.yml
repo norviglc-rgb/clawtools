@@ -26,3 +26,42 @@ jobs:
           package-manager-cache: false
       - run: npm ci --offline --ignore-scripts --no-audit --no-fund
       - run: npm run check
+  native-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install pinned upstream CLI in a temporary prefix (no lifecycle hooks)
+        run: npm install --prefix "$RUNNER_TEMP/openclaw-smoke" --ignore-scripts --omit=optional --no-audit --no-fund openclaw@2026.12.8
+      - name: Validate synthetic JSON5 and includes through the real upstream CLI
+        run: CLAWTOOLS_OPENCLAW_BIN="$RUNNER_TEMP/openclaw-smoke/node_modules/openclaw/openclaw.mjs" npm run smoke:native
+  package-artifact:
+    needs: [verify, native-integration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build and fingerprint the tested source
+        run: |
+          mkdir out
+          npm pack --offline --ignore-scripts --pack-destination out
+          cd out
+          sha256sum *.tgz > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: clawtools-npm-tarball
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
