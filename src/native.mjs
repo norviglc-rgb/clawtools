@@ -5,10 +5,11 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
+import { constants, realpath as fsRealpath } from 'node:fs';
 import { access, lstat, mkdir, mkdtemp, open, readFile, realpath, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 
 const MAX_OUTPUT = 1024 * 1024;
 const MAX_SOURCE = 8 * 1024 * 1024;
@@ -37,10 +38,24 @@ const fail = code => { throw new NativeError(code); };
 const normalError = error => error instanceof NativeError ? error : new NativeError('NATIVE_EXECUTION');
 const utf8 = bytes => new TextDecoder('utf-8', { fatal: true }).decode(bytes);
 const samePath = (a, b) => process.platform === 'win32' ? path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase() : path.resolve(a) === path.resolve(b);
+const physicalRealpath = promisify(fsRealpath.native);
+
+function windowsPathParts(file) {
+  // Ordinary drive-local paths only. Never contact UNC shares or accept
+  // namespace/alternate-stream aliases as part of the native read boundary.
+  const normalized = path.win32.normalize(file);
+  const root = path.win32.parse(normalized).root;
+  if (!/^[A-Za-z]:\\$/.test(root)) fail('INVALID_PATH');
+  const parts = normalized.slice(root.length).split('\\');
+  if (!parts.length || parts.some(part => !part || part === '.' || part === '..' || /[:\x00]/.test(part) || /[. ]$/.test(part))) fail('INVALID_PATH');
+  return { root, parts, normalized };
+}
 
 function selectedConfig(filePath) {
   if (typeof filePath !== 'string' || !filePath || filePath.includes('\0')) fail('INVALID_PATH');
-  return path.resolve(filePath);
+  const file = path.resolve(filePath);
+  if (process.platform === 'win32') windowsPathParts(file);
+  return file;
 }
 
 const stamp = stat => [stat.dev, stat.ino, stat.mode, stat.uid, stat.gid, stat.size, stat.mtimeNs, stat.ctimeNs, stat.nlink].join(':');
@@ -71,6 +86,42 @@ async function sourceFingerprint(file) {
     fail('INVALID_PATH');
   } finally {
     if (handle) await handle.close();
+  }
+}
+
+/**
+ * Windows' ordinary realpath can preserve DOS short-name spelling while the
+ * native OS resolver exposes physical names. The native include loader uses
+ * both, and requires one coherent directory boundary. Supply the native
+ * spelling only after proving the entire selected component chain is the
+ * same physical path. Changing an include root through junctions, mount
+ * aliases, reordered/collapsed components or a second volume is not allowed.
+ */
+async function verifiedNativeSelection(file, fingerprint) {
+  if (process.platform !== 'win32') return { nativePath: file, directoryReceipt: '' };
+  try {
+    const original = windowsPathParts(file);
+    const physical = windowsPathParts(await physicalRealpath(file));
+    const parentPhysical = path.win32.normalize(await physicalRealpath(path.win32.dirname(file)));
+    if (original.root.toLowerCase() !== physical.root.toLowerCase() || original.parts.length !== physical.parts.length || path.win32.dirname(physical.normalized) !== parentPhysical) fail('INVALID_PATH');
+    if (path.win32.normalize(await physicalRealpath(physical.normalized)) !== physical.normalized) fail('INVALID_PATH');
+    const identities = [];
+    for (let length = 0; length <= original.parts.length; length++) {
+      const lexicalPath = path.win32.join(original.root, ...original.parts.slice(0, length));
+      const canonicalPath = path.win32.join(physical.root, ...physical.parts.slice(0, length));
+      const leaf = length === original.parts.length;
+      const [lexical, canonical] = await Promise.all([lstat(lexicalPath, { bigint: true }), lstat(canonicalPath, { bigint: true })]);
+      const allowedType = stat => !stat.isSymbolicLink() && (leaf ? stat.isFile() : stat.isDirectory());
+      if (!allowedType(lexical) || !allowedType(canonical)) fail('INVALID_PATH');
+      if (lexical.dev === 0n || lexical.ino === 0n || canonical.dev === 0n || canonical.ino === 0n || lexical.dev !== canonical.dev || lexical.ino !== canonical.ino || lexical.mode !== canonical.mode) fail('INVALID_PATH');
+      if (leaf && lexicalPath !== canonicalPath && (lexical.nlink !== 1n || canonical.nlink !== 1n)) fail('INVALID_PATH');
+      identities.push([lexical.dev.toString(), lexical.ino.toString(), lexical.mode.toString()]);
+    }
+    if (await sourceFingerprint(physical.normalized) !== fingerprint || await sourceFingerprint(file) !== fingerprint) fail('NATIVE_CONFIG_CHANGED');
+    return { nativePath: physical.normalized, directoryReceipt: JSON.stringify(identities) };
+  } catch (error) {
+    if (error instanceof NativeError) throw error;
+    fail('INVALID_PATH');
   }
 }
 
@@ -307,7 +358,7 @@ function checkedVersion(result, expected) {
 function checkedValidation(result, file) {
   if (result.code !== 0 && result.code !== 1) fail('NATIVE_EXECUTION');
   const value = parseJson(result.stdout);
-  if (!record(value) || typeof value.path !== 'string' || !path.isAbsolute(value.path) || !samePath(value.path, file)) fail('NATIVE_PROTOCOL');
+  if (!record(value) || typeof value.path !== 'string' || !path.isAbsolute(value.path) || path.resolve(value.path) !== path.resolve(file)) fail('NATIVE_PROTOCOL');
   if (result.code === 1 && value.valid === false) fail('NATIVE_INVALID_CONFIG');
   if (result.code !== 0 || value.valid !== true) fail('NATIVE_PROTOCOL');
 }
@@ -351,14 +402,15 @@ export async function inspectNativeConfig(filePath, options = {}) {
   const { executable, timeoutMs = DEFAULT_TIMEOUT } = options;
   if (!Number.isInteger(timeoutMs) || timeoutMs < 25 || timeoutMs > 120_000) fail('NATIVE_EXECUTION');
   const file = selectedConfig(filePath);
-  let initial, directory, result, failure;
+  let initial, selection, directory, result, failure;
   try {
     initial = await sourceFingerprint(file);
+    selection = await verifiedNativeSelection(file, initial);
     const launcher = await nativeExecutable(executable);
     directory = await mkdtemp(path.join(await realpath(os.tmpdir()), 'clawtools-native-'));
-    const env = await isolatedEnvironment(directory, file);
+    const env = await isolatedEnvironment(directory, selection.nativePath);
     const nativeVersion = checkedVersion(await run(launcher, ['--version'], env, directory, timeoutMs), launcher.manifestVersion);
-    checkedValidation(await run(launcher, ['config', 'validate', '--json'], env, directory, timeoutMs), file);
+    checkedValidation(await run(launcher, ['config', 'validate', '--json'], env, directory, timeoutMs), selection.nativePath);
     const { primary, fallbacks } = selectedModels(await run(launcher, ['config', 'get', 'agents.defaults.model', '--json'], env, directory, timeoutMs));
     const modelReferences = [...new Set([primary, ...fallbacks].filter(value => typeof value === 'string' && value.includes('/')))].sort();
     const providerIds = [...new Set(modelReferences.map(value => value.slice(0, value.indexOf('/'))))].sort();
@@ -369,6 +421,10 @@ export async function inspectNativeConfig(filePath, options = {}) {
     if (initial) {
       try {
         if (await sourceFingerprint(file) !== initial) failure = new NativeError('NATIVE_CONFIG_CHANGED');
+        if (selection) {
+          const finalSelection = await verifiedNativeSelection(file, initial);
+          if (finalSelection.nativePath !== selection.nativePath || finalSelection.directoryReceipt !== selection.directoryReceipt) failure = new NativeError('NATIVE_CONFIG_CHANGED');
+        }
       } catch { failure = new NativeError('NATIVE_CONFIG_CHANGED'); }
     }
     if (directory) {

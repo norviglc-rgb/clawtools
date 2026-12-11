@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,6 +18,7 @@ const cfg = JSON.parse(readFileSync(file,'utf8'));
 const args = process.argv.slice(2);
 const trace = {
   args,
+  configPath: file,
   credentialNames: ['OPENAI_API_KEY','CLAWTOOLS_TEST_PARENT_SECRET','NODE_OPTIONS','HTTPS_PROXY'].filter(k=>Object.hasOwn(process.env,k)),
   readonly: process.env.OPENCLAW_CONFIG_READONLY,
   isolatedHome: process.env.HOME === process.cwd() && process.env.OPENCLAW_HOME === process.cwd() && process.env.USERPROFILE === process.cwd(),
@@ -220,4 +222,34 @@ test('default resolution supports npm links without executing command shims', as
     process.env.PATH=bin;
     assert.equal((await inspectNativeConfig(file)).primary,'lab/two');
   } finally { if(prior===undefined) delete process.env.PATH; else process.env.PATH=prior; }
+});
+
+test('Windows uses verified physical spelling without changing the public selected path', { skip: process.platform !== 'win32' }, async t => {
+  const { executable, dir, trace } = await setup(t);
+  const boundary = path.join(dir, 'MixedCaseBoundary');
+  await mkdir(boundary);
+  const physicalFile = path.join(boundary, 'Selection.json');
+  await writeFile(physicalFile, JSON.stringify({ mode: 'normal', apiKey: secret }));
+  const lexical = path.join(dir, 'MIXEDCASEBOUNDARY', 'selection.JSON');
+  const expected = path.normalize(realpathSync.native(lexical));
+  const before = await readFile(physicalFile);
+  const result = await inspectNativeConfig(lexical, { executable });
+  assert.equal(result.path, path.resolve(lexical));
+  assert.equal(result.primary, 'lab/two');
+  const invocations = (await readFile(trace, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.equal(invocations.length, 3);
+  assert.ok(invocations.every(call => call.configPath === expected));
+  assert.deepEqual(await readFile(physicalFile), before);
+});
+
+test('Windows refuses directory junctions before handing off the include boundary', { skip: process.platform !== 'win32' }, async t => {
+  const { executable, dir, file, trace } = await setup(t);
+  const actual = path.join(dir, 'actual-boundary');
+  await mkdir(actual);
+  await writeFile(path.join(actual, path.basename(file)), JSON.stringify({ mode: 'normal', apiKey: secret }));
+  const junction = path.join(dir, 'junction-boundary');
+  await symlink(actual, junction, 'junction');
+  const alias = path.join(junction, path.basename(file));
+  await assert.rejects(inspectNativeConfig(alias, { executable }), safeError('INVALID_PATH'));
+  await assert.rejects(stat(trace), { code: 'ENOENT' });
 });
