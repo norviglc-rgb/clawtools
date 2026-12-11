@@ -27,7 +27,11 @@ jobs:
       - run: npm ci --offline --ignore-scripts --no-audit --no-fund
       - run: npm run check
   native-integration:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
@@ -38,9 +42,12 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Install pinned upstream CLI in a temporary prefix (no lifecycle hooks)
-        run: npm install --prefix "$RUNNER_TEMP/openclaw-smoke" --ignore-scripts --omit=optional --no-audit --no-fund openclaw@2026.12.8
+        run: npm install --prefix "${{ runner.temp }}/openclaw-smoke" --ignore-scripts --omit=optional --no-audit --no-fund openclaw@2026.12.8
       - name: Validate synthetic JSON5 and includes through the real upstream CLI
-        run: CLAWTOOLS_OPENCLAW_BIN="$RUNNER_TEMP/openclaw-smoke/node_modules/openclaw/openclaw.mjs" npm run smoke:native
+        env:
+          CLAWTOOLS_OPENCLAW_BIN: ${{ runner.temp }}/openclaw-smoke/node_modules/openclaw/openclaw.mjs
+          CLAWTOOLS_OPENCLAW_VERSION: 2026.12.8
+        run: npm run smoke:native
   package-artifact:
     needs: [verify, native-integration]
     runs-on: ubuntu-latest
