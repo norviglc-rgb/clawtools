@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url));
 const sentinel = 'QA_SYNTHETIC_NOT_REAL_SECRET_695EAC';
 const posix = process.platform !== 'win32';
+const linux = process.platform === 'linux';
 const fixture = (primary = 'alpha/one') => ({
   models: { providers: {
     alpha: { baseUrl: `http://fake.invalid/${sentinel}`, apiKey: sentinel,
@@ -37,7 +38,7 @@ function setup(t) {
   function call(args, exit=0, env={}) {
     const proc = spawnSync(process.execPath,[cli,...args,'--json'],{
       encoding:'utf8', cwd:dir, timeout:10000,
-      env:{...process.env, HOME:dir, USERPROFILE:dir, OPENCLAW_CONFIG_PATH:'', OPENCLAW_STATE_DIR:'', ...env},
+      env:{...process.env, HOME:dir, USERPROFILE:dir, OPENCLAW_CONFIG_PATH:'', OPENCLAW_STATE_DIR:'', OPENCLAW_HOME:'', OPENCLAW_PROFILE:'', ...env},
     });
     assert.ifError(proc.error);
     assert.equal(proc.stdout.includes(sentinel) || proc.stderr.includes(sentinel),false,'synthetic confidential value in output');
@@ -112,14 +113,14 @@ test('wrong explicit destination conflicts before any file mutation',t=>{
   plan(a,'alpha/two',p);assert.equal(apply(b,p,3).code,'PLAN_PATH_MISMATCH'); unchanged(a,aold);unchanged(b,bold);
 });
 
-test('apply changes only the primary token, retains mode, and cleans temporary artifacts',{skip:!posix},t=>{
+test('apply changes only the primary token, retains mode, and cleans temporary artifacts',{skip:!linux},t=>{
   const {config,plan,apply,file,dir}=setup(t),a=config('a.json'),p=file('a.plan'),old=read(a);
   plan(a,'alpha/two',p);const r=apply(a,p);assert.equal(r.changed,true);assert.equal(r.primary,'alpha/two');assert.equal(mode(a),0o600);
   assert.equal(read(a).toString(),old.toString().replace('"primary": "alpha/one"','"primary": "alpha/two"'));
   assert.deepEqual(fs.readdirSync(dir).filter(n=>n.includes('.clawtools')),[]);
 });
 
-test('replay rejects stale plan after successful apply',{skip:!posix},t=>{
+test('replay rejects stale plan after successful apply',{skip:!linux},t=>{
   const {config,plan,apply,file}=setup(t), a=config('a.json'),p=file('a.plan');plan(a,'alpha/two',p);apply(a,p);
   const now=read(a);assert.equal(apply(a,p,3).code,'CONFLICT');unchanged(a,now);
 });
@@ -135,13 +136,13 @@ test('external edit after preview conflicts and preserves that edit',t=>{
   const now=read(a);assert.equal(apply(a,p,3).code,'CONFLICT');unchanged(a,now);
 });
 
-test('string primary shorthand remains string, unrelated bytes unchanged',{skip:!posix},t=>{
+test('string primary shorthand remains string, unrelated bytes unchanged',{skip:!linux},t=>{
   const {config,plan,apply,file}=setup(t),o=fixture();o.agents.defaults.model='alpha/one';
   const a=config('a.json',o),p=file('a.plan'),old=read(a).toString();plan(a,'alpha/two',p);apply(a,p);
   assert.equal(read(a).toString(),old.replace('"model": "alpha/one"','"model": "alpha/two"'));
 });
 
-test('nested model IDs round-trip exactly',{skip:!posix},t=>{
+test('nested model IDs round-trip exactly',{skip:!linux},t=>{
   const {config,plan,apply,call,file}=setup(t),a=config('a.json'),p=file('a.plan');plan(a,'alpha/nested/model',p);apply(a,p);
   assert.equal(call(['inspect','--config',a]).primary,'alpha/nested/model');
 });
@@ -180,29 +181,29 @@ test('hardlink config rejected',t=>{
   assert.equal(call(['inspect','--config',b],1).code,'UNSAFE_PATH');unchanged(a,old);
 });
 
-test('non-private POSIX source mode refuses write, preserving mode and bytes',{skip:!posix},t=>{
+test('non-private POSIX source mode refuses write, preserving mode and bytes',{skip:!linux},t=>{
   const {config,plan,apply,file}=setup(t),a=config('a.json',fixture(),0o644),p=file('a.plan'),old=read(a);plan(a,'alpha/two',p);
   assert.equal(apply(a,p,1).code,'UNSUPPORTED_PERMISSIONS');unchanged(a,old);assert.equal(mode(a),0o644);
 });
 
-test('Windows write refuses explicitly rather than claiming ACL-safe replacement',{skip:posix},t=>{
+test('non-Linux write refuses explicitly rather than claiming ACL-safe replacement',{skip:linux},t=>{
   const {config,plan,apply,file}=setup(t),a=config('a.json'),p=file('a.plan'),old=read(a);plan(a,'alpha/two',p);
   assert.equal(apply(a,p,1).code,'UNSUPPORTED_PERMISSIONS');unchanged(a,old);
 });
 
-test('held ClawTools lock does not get removed or overwritten',{skip:!posix},t=>{
+test('held ClawTools lock does not get removed or overwritten',{skip:!linux},t=>{
   const {config,plan,apply,file}=setup(t),a=config('a.json'),p=file('a.plan'),old=read(a);plan(a,'alpha/two',p);
   const lock=config('.a.json.clawtools.lock','sentinel');assert.equal(apply(a,p,3).code,'LOCKED');unchanged(a,old);assert.equal(read(lock).toString(),'sentinel');
 });
 
-test('CRLF, Unicode and large integer spellings preserved exactly',{skip:!posix},t=>{
+test('CRLF, Unicode and large integer spellings preserved exactly',{skip:!linux},t=>{
   const {config,plan,apply,file}=setup(t);
   const raw='{"models":{"providers":{"alpha":{"models":[{"id":"one"},{"id":"two"}]}}},\r\n"opaque":{"number":900719925474099312345,"label":"中文"},\r\n"agents":{"defaults":{"model":"alpha/one"}}}\r\n';
   const a=config('a.json',raw),p=file('a.plan');plan(a,'alpha/two',p);apply(a,p);
   assert.equal(read(a).toString(),raw.replace('"model":"alpha/one"','"model":"alpha/two"'));
 });
 
-test('missing primary creates only the model object',{skip:!posix},t=>{
+test('missing primary creates only the model object',{skip:!linux},t=>{
   const {config,call,plan,apply,file}=setup(t),o=fixture();delete o.agents.defaults.model;
   const a=config('a.json',o),p=file('a.plan');assert.equal(call(['inspect','--config',a]).primary,null);
   plan(a,'alpha/two',p);apply(a,p);o.agents.defaults.model={primary:'alpha/two'};assert.deepEqual(JSON.parse(read(a)),o);
@@ -223,7 +224,7 @@ test('explicit restrictive or ambiguous local model policy cannot silently chang
   }
 });
 
-test('policy wildcard and unique alias admit locally declared target without policy edits',{skip:!posix},t=>{
+test('policy wildcard and unique alias admit locally declared target without policy edits',{skip:!linux},t=>{
   const {config,plan,apply,file}=setup(t);
   for(const [name,allow] of [['wildcard',['alpha/*']],['alias',['alias-two']]]){
     const o=fixture();o.agents.defaults.models['alpha/two']={alias:'alias-two'};o.agents.defaults.modelPolicy={allow};
@@ -231,4 +232,42 @@ test('policy wildcard and unique alias admit locally declared target without pol
     assert.equal(plan(a,'alpha/two',p).changed,true);apply(a,p);
     assert.equal(read(a).toString(),old.replace('"primary": "alpha/one"','"primary": "alpha/two"'));
   }
+});
+
+test('named profile, case-preserved name, and effective OPENCLAW_HOME resolve correctly',t=>{
+  const {call,file,config}=setup(t),base=config('base.json'),other=config('other.json',fixture('alpha/two'));
+  const override=file('alternate-home');fs.mkdirSync(override);
+  for(const [baseDir,profile,source] of [[file(''),'.openclaw',base],[override,'.openclaw',other],[override,'.openclaw-My_Profile-2',base],[file(''),'.openclaw-dev',other]]){
+    const d=path.join(baseDir,profile);fs.mkdirSync(d,{recursive:true});fs.copyFileSync(source,path.join(d,'openclaw.json'));
+  }
+  assert.equal(call(['inspect'],0,{OPENCLAW_HOME:override}).primary,'alpha/two');
+  assert.equal(call(['inspect'],0,{OPENCLAW_HOME:override,OPENCLAW_PROFILE:'  My_Profile-2  '}).primary,'alpha/one');
+  assert.equal(call(['inspect'],0,{OPENCLAW_PROFILE:'dev'}).primary,'alpha/two');
+  assert.equal(call(['inspect'],0,{OPENCLAW_HOME:override,OPENCLAW_PROFILE:'DEFAULT'}).primary,'alpha/two');
+  assert.equal(call(['inspect'],0,{OPENCLAW_HOME:' null '}).primary,'alpha/one');
+  assert.equal(call(['inspect'],0,{OPENCLAW_HOME:'undefined'}).primary,'alpha/one');
+});
+
+test('explicit path and state override profile; tilde respects effective home',t=>{
+  const {call,file,config}=setup(t),first=config('first.json'),second=config('second.json',fixture('alpha/two'));
+  const h=file('other-home');fs.mkdirSync(h);const state=path.join(h,'state directory');fs.mkdirSync(state);
+  fs.copyFileSync(first,path.join(h,'first.json'));fs.copyFileSync(second,path.join(state,'openclaw.json'));
+  const vars={OPENCLAW_HOME:'~/other-home',OPENCLAW_PROFILE:'named',OPENCLAW_STATE_DIR:'~/state directory'};
+  assert.equal(call(['inspect'],0,vars).primary,'alpha/two');
+  assert.equal(call(['inspect'],0,{...vars,OPENCLAW_CONFIG_PATH:' ~/first.json '}).primary,'alpha/one');
+  assert.equal(call(['inspect','--config',second],0,{...vars,OPENCLAW_CONFIG_PATH:'~/first.json'}).primary,'alpha/two');
+  assert.equal(call(['inspect'],0,{OPENCLAW_HOME:h,OPENCLAW_CONFIG_PATH:first,OPENCLAW_PROFILE:'../unsupported'}).primary,'alpha/one');
+  assert.equal(call(['inspect'],0,{...vars,OPENCLAW_CONFIG_PATH:'first.json'}).primary,'alpha/one');
+});
+
+test('invalid or absent named profile never falls back to another account configuration',t=>{
+  const {call,file,config}=setup(t),a=config('valid.json'),d=file('.openclaw');fs.mkdirSync(d);fs.copyFileSync(a,path.join(d,'openclaw.json'));
+  for(const env of [{OPENCLAW_PROFILE:'../unsafe'},{OPENCLAW_PROFILE:sentinel+'/'},{OPENCLAW_CONFIG_PATH:'~other/first.json'},{OPENCLAW_STATE_DIR:'../ambiguous'}]){
+    const r=call(['inspect'],1,env);assert.equal(r.code,'CONFIG_SELECTION');assert.match(r.message,/--config/);
+    assert.equal(call(['help'],0,env).version,'0.2.0');
+    assert.equal(call(['inspect','--config',a],0,env).primary,'alpha/one');
+  }
+  const missing=call(['inspect'],1,{OPENCLAW_PROFILE:'missing'});
+  assert.equal(missing.code,'NOT_FOUND'); assert.match(missing.message,/--config/);
+  assert.equal(fs.existsSync(file('.openclaw-missing')),false);
 });

@@ -5,11 +5,15 @@
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, open, rename, unlink } from 'node:fs/promises';
+import { lstat, open, rename, statfs, unlink } from 'node:fs/promises';
 import path from 'node:path';
 
 const MAX_BYTES = 8 * 1024 * 1024;
 const MAX_DEPTH = 128;
+const MAX_NODES = 250_000;
+// Linux <linux/magic.h>: local filesystems with conventional POSIX mode
+// semantics. Unknown filesystems and remote mounts use native OpenClaw.
+const LOCAL_FS = new Set([0xef53n, 0x9123683en, 0x58465342n, 0x01021994n, 0x858458f6n, 0x794c7630n, 0xf2f52010n]);
 const MESSAGES = Object.freeze({
   INVALID_PATH: 'Select an absolute or relative path to a regular configuration file.',
   NOT_FOUND: 'Configuration file or its parent was not found.',
@@ -26,7 +30,7 @@ const MESSAGES = Object.freeze({
   INVALID_PLAN: 'The change plan is malformed or inconsistent. Generate a fresh plan.',
   CONFLICT: 'The configuration or its filesystem identity has changed. Generate a fresh plan.',
   LOCKED: 'Another ClawTools operation holds the configuration lock. Verify that it has finished before trying again.',
-  UNSUPPORTED_PERMISSIONS: 'Offline writes require a private POSIX owner-only file and cannot preserve arbitrary ACLs. Use native OpenClaw configuration commands.',
+  UNSUPPORTED_PERMISSIONS: 'Offline writes require Linux local POSIX storage, a caller-owned mode 0600 file and an owner-controlled parent. Use native OpenClaw for other filesystems or permission models.',
   IO_ERROR: 'The configuration operation could not be completed.',
   POST_WRITE_CONFLICT: 'The atomic replacement completed, but its final state could not be confirmed. Inspect the file before retrying.',
 });
@@ -61,19 +65,25 @@ const contentHash = bytes => createHash('sha256').update(bytes).digest('hex');
 const fingerprint = (bytes, stat, directories) => createHash('sha256')
   .update(JSON.stringify([contentHash(bytes), fileStamp(stat), directories])).digest('hex');
 
-async function directoryIdentity(filename) {
+async function directoryEntries(filename) {
   // Reject symlinks anywhere below the filesystem root, not only the leaf.
   const parsed = path.parse(path.dirname(filename));
   let cursor = parsed.root;
-  const identities = [];
+  const entries = [];
+  const root = await lstat(cursor, { bigint: true });
+  if (root.isSymbolicLink() || !root.isDirectory()) fail('UNSAFE_PATH');
+  entries.push({ stat: root, path: cursor });
   for (const name of path.dirname(filename).slice(parsed.root.length).split(path.sep).filter(Boolean)) {
     cursor = path.join(cursor, name);
     const stat = await lstat(cursor, { bigint: true });
     if (stat.isSymbolicLink() || !stat.isDirectory()) fail('UNSAFE_PATH');
-    identities.push(fileId(stat));
+    entries.push({ stat, path: cursor });
   }
-  return identities;
+  return entries;
 }
+
+const directoryStamp = ({ stat }) => `${fileId(stat)}:${stat.uid}:${stat.gid}:${stat.mode}`;
+async function directoryIdentity(filename) { return (await directoryEntries(filename)).map(directoryStamp); }
 
 const sameDirectories = (a, b) => a.length === b.length && a.every((id, i) => id === b[i]);
 
@@ -115,6 +125,7 @@ function parseStrict(bytes) {
     source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch { fail('INVALID_JSON'); }
   let i = 0;
+  let nodes = 0;
   let includes = false;
   const ws = () => { while (/^[\x20\t\r\n]$/.test(source[i] ?? '')) i++; };
   const expect = token => { if (source[i++] !== token) fail('INVALID_JSON'); };
@@ -133,6 +144,7 @@ function parseStrict(bytes) {
   }
   function value(depth) {
     if (depth > MAX_DEPTH) fail('INVALID_JSON');
+    if (++nodes > MAX_NODES) fail('TOO_LARGE');
     ws();
     const start = i;
     if (source[i] === '{') {
@@ -279,6 +291,10 @@ function localInventory(root) {
 async function existingConfig(filePath) {
   const filename = absoluteFile(filePath);
   const file = await readSource(filename);
+  return loadedConfig(filename, file);
+}
+
+function loadedConfig(filename, file) {
   const syntax = parseStrict(file.bytes);
   const inventory = localInventory(syntax.root);
   return { filename, ...file, ...syntax, inventory };
@@ -314,12 +330,25 @@ function checkPlan(plan) {
   if (!exactKeys(plan, ['version', 'path', 'fingerprint', 'primary', 'changed']) || plan.version !== 1 || typeof plan.path !== 'string' || !path.isAbsolute(plan.path) || absoluteFile(plan.path) !== plan.path || !/^[0-9a-f]{64}$/.test(typeof plan.fingerprint === 'string' ? plan.fingerprint : '') || !exactKeys(plan.primary, ['from', 'to']) || (plan.primary.from !== null && !validPrimary(plan.primary.from)) || !validReference(plan.primary.to) || typeof plan.changed !== 'boolean' || plan.changed !== (plan.primary.from !== plan.primary.to)) fail('INVALID_PLAN');
 }
 
-function writablePrivateFile(stat) {
+async function writablePrivateFile(config) {
   // Node has no portable API for copying an arbitrary file's security ACL to a
   // replacement. Private POSIX mode has a zero group/other ACL mask; retaining
   // owner and group and exact user-only permission bits avoids widening access.
+  const stat = config.stat;
   const mode = Number(stat.mode & 0o7777n);
-  if (process.platform === 'win32' || typeof process.geteuid !== 'function' || stat.uid !== BigInt(process.geteuid()) || (mode & ~0o600) !== 0 || (mode & 0o600) !== 0o600) fail('UNSUPPORTED_PERMISSIONS');
+  if (process.platform !== 'linux' || typeof process.geteuid !== 'function' || stat.uid !== BigInt(process.geteuid()) || mode !== 0o600) fail('UNSUPPORTED_PERMISSIONS');
+  const uid = BigInt(process.geteuid());
+  const entries = await directoryEntries(config.filename);
+  if (!sameDirectories(entries.map(directoryStamp), config.directories)) fail('CONFLICT');
+  const parent = entries.at(-1);
+  if (parent.stat.uid !== uid || (parent.stat.mode & 0o022n) !== 0n || (parent.stat.mode & 0o300n) !== 0o300n || parent.stat.dev !== stat.dev) fail('UNSUPPORTED_PERMISSIONS');
+  for (const { stat: directory } of entries) {
+    // A sticky public ancestor (for example /tmp) is fine, but a non-sticky
+    // group/other-writable ancestor can rename the selected directory.
+    if ((directory.uid !== 0n && directory.uid !== uid) || ((directory.mode & 0o022n) !== 0n && (directory.mode & 0o1000n) === 0n)) fail('UNSUPPORTED_PERMISSIONS');
+  }
+  const filesystem = await statfs(parent.path, { bigint: true });
+  if (!LOCAL_FS.has(filesystem.type & 0xffffffffn)) fail('UNSUPPORTED_PERMISSIONS');
   return mode;
 }
 
@@ -375,11 +404,21 @@ export async function applyPrimaryModel(plan) {
   let lock, temporary, lockId, tempId, config, committed = false;
   try {
     checkPlan(plan);
-    config = await existingConfig(plan.path);
-    if (config.fingerprint !== plan.fingerprint || config.inventory.primary !== plan.primary.from) fail('CONFLICT');
+    let file;
+    try { file = await readSource(plan.path); }
+    catch (error) {
+      const normalized = normalizeError(error);
+      if (['NOT_FOUND', 'UNSAFE_PATH', 'TOO_LARGE', 'CONFLICT'].includes(normalized.code)) fail('CONFLICT');
+      throw normalized;
+    }
+    // Compare before parsing changed source text, so truncation, invalid JSON
+    // or an unsupported shape introduced after planning is also stale state.
+    if (file.fingerprint !== plan.fingerprint) fail('CONFLICT');
+    config = loadedConfig(plan.path, file);
+    if (config.inventory.primary !== plan.primary.from) fail('CONFLICT');
     permittedTarget(config.inventory, plan.primary.to);
     if (!plan.changed) return { path: config.filename, fingerprint: config.fingerprint, primary: config.inventory.primary, changed: false };
-    const mode = writablePrivateFile(config.stat);
+    const mode = await writablePrivateFile(config);
     const parent = path.dirname(config.filename);
     lock = path.join(parent, `.${path.basename(config.filename)}.clawtools.lock`);
     let lockHandle;
@@ -412,9 +451,12 @@ export async function applyPrimaryModel(plan) {
       const final = await tempHandle.stat({ bigint: true });
       if (final.uid !== config.stat.uid || final.gid !== config.stat.gid || Number(final.mode & 0o7777n) !== mode || final.nlink !== 1n) fail('UNSUPPORTED_PERMISSIONS');
     } finally { await tempHandle.close(); }
+    const candidate = await readSource(temporary);
+    if (fileId(candidate.stat) !== tempId || !candidate.bytes.equals(updated) || candidate.stat.uid !== config.stat.uid || candidate.stat.gid !== config.stat.gid || Number(candidate.stat.mode & 0o7777n) !== mode) fail('CONFLICT');
     await sameFileOrConflict(config);
     const tempCheck = await lstat(temporary, { bigint: true });
-    if (!tempCheck.isFile() || fileId(tempCheck) !== tempId || tempCheck.nlink !== 1n) fail('CONFLICT');
+    const lockCheck = await lstat(lock, { bigint: true });
+    if (fileStamp(candidate.stat) !== fileStamp(tempCheck) || !lockCheck.isFile() || fileId(lockCheck) !== lockId) fail('CONFLICT');
     await rename(temporary, config.filename);
     committed = true;
     let directorySynced = false;

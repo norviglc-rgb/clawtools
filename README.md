@@ -4,7 +4,7 @@
 
 What would change if you switched from `lab/small` to `lab/large`? ClawTools inventories references declared in the file, compares two configurations, and gives you a plan you can review before writing. No provider calls, installation hooks, network access or runtime dependencies are needed to run it. Requires Node.js 20 or newer.
 
-## Try it on a copy (macOS or Linux)
+## Try it on a copy (Linux)
 
 From this checkout:
 
@@ -29,13 +29,13 @@ Expected: the primary changes from `lab/small` to `lab/large`. A second applicat
 | `plan --config FILE --model PROVIDER/ID [--out NEW_FILE]` | From/to, path and fingerprint; fails on undeclared target or unrecognized policy | Optional new plan file; never overwrites an existing one |
 | `apply --config FILE --plan PLAN` | Revalidates the target and snapshot, then changes only the primary model | One explicitly named configuration, if different |
 
-Add `--json` for a `clawtools.v1` record. Success uses stdout; failure uses stderr. Exit `0` success, `1` failure, `2` usage, `3` conflict. `clawtools help --json` describes the interface. Only `inspect` has a default config lookup: `OPENCLAW_CONFIG_PATH`, then `OPENCLAW_STATE_DIR/openclaw.json`, then `~/.openclaw/openclaw.json`.
+Add `--json` for a `clawtools.v1` record. Success uses stdout; failure uses stderr. Exit `0` success, `1` failure, `2` usage, `3` conflict. `clawtools help --json` describes the interface. Only `inspect` has a default config lookup: `OPENCLAW_CONFIG_PATH`, then `OPENCLAW_STATE_DIR/openclaw.json`, then the selected `OPENCLAW_PROFILE` under `OPENCLAW_HOME` or the normal home (default `~/.openclaw/openclaw.json`). If your setup uses a custom native launcher, use `openclaw config file` and pass the reported path explicitly.
 
 ## Where it fits
 
 - **Local declarations, not the live catalog.** An ID in the file does not prove installed model availability, working credentials, connectivity or effective runtime policy. Use [OpenClaw model configuration](https://docs.openclaw.ai/gateway/config-agents/models) and the native CLI when you need the resolved catalog or live validation.
-- **Plain, strict JSON only.** OpenClaw also supports JSON5 and `$include`. We refuse those rather than risk losing comments, external file boundaries or precedence. Use [native configuration commands](https://docs.openclaw.ai/cli/config) there. Unsupported files are not rewritten. Changes preserve other bytes, including formatting and fallbacks.
-- **POSIX changes require an owner-only regular file (`0600`) with no linked paths**. Windows supports inspection, comparison and planning; for a real write use native OpenClaw. Do not chmod production files just to make a check pass: a custom ACL or shared ownership may be intentional.
+- **Plain, strict JSON only.** OpenClaw also supports JSON5 and `$include`. Input limits: 8 MiB, depth 128 and 250,000 syntax nodes. We refuse unsupported syntax rather than risk losing comments, external file boundaries or precedence. Use [native configuration commands](https://docs.openclaw.ai/cli/config) there. Unsupported files are not rewritten. Changes preserve other bytes, including formatting and fallbacks.
+- **Writes require a Linux, caller-owned `0600` single-link file, owner-controlled parent, trusted non-symlink ancestors and a recognized local POSIX filesystem** (ext family, btrfs, XFS, tmpfs/ramfs, overlayfs or F2FS). On macOS, Windows, network filesystems or systems requiring special ACL/xattr/SELinux preservation, use native OpenClaw for writes. Inspection, comparison and planning are independent of write support. Do not chmod production files just to make a check pass: a custom ACL or shared ownership may be intentional.
 - **Conflict detection is not a transaction with other applications.** ClawTools serializes its own writers and rechecks the snapshot before replacement. Close other configuration editors while applying; no portable POSIX primitive coordinates independent writers. A crash may leave a lock: inspect the owner before considering recovery. `directorySynced: false` means the rename succeeded but crash durability of its directory entry was not confirmed. Reinspect before retrying.
 - Plans may contain model names, file paths, and fingerprints. Keep them local. They do not contain provider credentials or the raw config. Do not post production diagnostic files in public issues.
 

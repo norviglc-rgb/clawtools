@@ -12,11 +12,12 @@ const spec = {
     inspect: 'Inventory model IDs declared in a local OpenClaw config; never contacts providers.',
     compare: 'Compare two declared model inventories and their primary selections.',
     plan: 'Preview a primary-model change. Use --out FILE to save a new plan.',
-    apply: 'Apply a previously saved plan to an explicitly selected, unchanged config.',
+    apply: 'Apply a previously saved plan to an explicitly selected, unchanged config (Linux changes only).',
     help: 'Show usage or, with --json, the machine contract.',
     version: 'Show version.'
   },
   exits: {success: 0, usage: 2, failure: 1, conflict: 3},
+  inspectSelection: ['--config', 'OPENCLAW_CONFIG_PATH', 'OPENCLAW_STATE_DIR/openclaw.json', 'OPENCLAW_HOME or OS home with OPENCLAW_PROFILE'],
   json: 'One JSON record on stdout for success; on stderr for failure. No logs on success.'
 };
 const help = `ClawTools 0.2 · local OpenClaw model configuration
@@ -27,11 +28,16 @@ const help = `ClawTools 0.2 · local OpenClaw model configuration
   clawtools apply --config FILE --plan FILE [--json]
   clawtools help [--json] | --help | --version
 
-inspect defaults to OPENCLAW_CONFIG_PATH, then OPENCLAW_STATE_DIR/openclaw.json,
-then ~/.openclaw/openclaw.json. Other commands require explicit paths.
+Inspect selection: --config, then OPENCLAW_CONFIG_PATH, then
+OPENCLAW_STATE_DIR/openclaw.json, then the default or OPENCLAW_PROFILE
+directory under OPENCLAW_HOME (or OS home). Other commands require explicit
+paths. For a service, legacy layout, or runtime-only selector, pass the path
+reported by native OpenClaw's config file command explicitly.
 The inventory describes local declarations, not working API credentials.
 Plans describe one change without copying config values or calling a model.
-Use native OpenClaw for JSON5/includes and full runtime validation.
+Actual offline changes require a supported private Linux configuration file.
+Use native OpenClaw on other platforms, for JSON5/includes, and for full
+runtime validation.
 `;
 class CliError extends Error {
   constructor(code, message, exit = 1) { super(message); this.code = code; this.exit = exit; }
@@ -59,7 +65,40 @@ function parse(args) {
   for (const key of needs) if (!opts[key]) usage('Missing required --'+key+'. Run clawtools help.');
   return {command,opts};
 }
-const defaultFile = () => process.env.OPENCLAW_CONFIG_PATH || path.join(process.env.OPENCLAW_STATE_DIR || path.join(os.homedir(),'.openclaw'),'openclaw.json');
+// OpenClaw's documented environment selection (not runtime discovery).
+// https://docs.openclaw.ai/help/environment
+// Shell profiles, .env files, services and remote gateways are not evaluated.
+const selectionError = () => { throw new CliError('CONFIG_SELECTION','Unsupported configuration selector. Run native openclaw config file, then pass --config explicitly.'); };
+const usableHome = value => {
+  const trimmed = value?.trim();
+  return trimmed && trimmed !== 'undefined' && trimmed !== 'null' ? trimmed : undefined;
+};
+function resolveEnvPath(value, home) {
+  // Do not guess another user's home or reinterpret traversal through a link.
+  // Such paths can always be supplied explicitly after native resolution.
+  if (value.includes('\0') || value.split(/[\\/]/).includes('..')) selectionError();
+  if (!value.startsWith('~')) return path.resolve(value);
+  if (!home || (value !== '~' && !value.startsWith('~/') && !(process.platform === 'win32' && value.startsWith('~\\')))) selectionError();
+  return path.resolve(home, value.slice(value === '~' ? 1 : 2).replace(/^[/\\]+/, ''));
+}
+function defaultFile() {
+  const env = process.env;
+  const explicit = env.OPENCLAW_CONFIG_PATH?.trim();
+  const state = env.OPENCLAW_STATE_DIR?.trim();
+  if (explicit && !explicit.startsWith('~')) return resolveEnvPath(explicit);
+  if (!explicit && state && !state.startsWith('~')) return path.join(resolveEnvPath(state),'openclaw.json');
+  const hostHome = usableHome(env.HOME) ?? usableHome(env.USERPROFILE) ??
+    (process.platform === 'android' ? undefined : usableHome(os.homedir()));
+  const override = usableHome(env.OPENCLAW_HOME);
+  if (!hostHome && (!override || override.startsWith('~'))) selectionError();
+  const home = override ? resolveEnvPath(override,hostHome) : resolveEnvPath(hostHome);
+  if (explicit) return resolveEnvPath(explicit,home);
+  if (state) return path.join(resolveEnvPath(state,home),'openclaw.json');
+  const profile = env.OPENCLAW_PROFILE?.trim();
+  if (profile && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(profile)) selectionError();
+  const directory = !profile || profile.toLowerCase() === 'default' ? '.openclaw' : `.openclaw-${profile}`;
+  return path.join(home,directory,'openclaw.json');
+}
 const record = (command,result) => ({schema:spec.schema,command,result});
 const format = obj => JSON.stringify(obj,null,2)+'\n';
 // Never trust a plan file to choose the configuration to modify. Bound reading also
@@ -99,11 +138,17 @@ function human(command,r) {
 const raw=process.argv.slice(2);
 try {
   const {command,opts}=parse(raw);
-  const selected=path.resolve(opts.config ?? defaultFile());
+  const selected=command==='help' || command==='version' ? undefined : path.resolve(opts.config ?? defaultFile());
   let r;
   if(command==='help') r=spec;
   else if(command==='version') r={version:spec.version};
-  else if(command==='inspect') r=await inspectConfig(selected);
+  else if(command==='inspect') {
+    try { r=await inspectConfig(selected); }
+    catch (err) {
+      if (!opts.config && err instanceof ConfigError && err.code === 'NOT_FOUND') throw new CliError('NOT_FOUND','No file exists at the selected local configuration path. For other installations, run native openclaw config file, then pass --config explicitly.');
+      throw err;
+    }
+  }
   else if(command==='compare') {
     const [a,b]=await Promise.all([inspectConfig(selected), inspectConfig(path.resolve(opts.against))]);
     const old=new Set(a.modelReferences), next=new Set(b.modelReferences);

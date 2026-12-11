@@ -4,7 +4,7 @@
 
 ## 先试一份样例
 
-macOS / Linux，在仓库根目录运行：
+Linux，在仓库根目录运行：
 
 ```sh
 node src/cli.mjs inspect --config examples/openclaw.json
@@ -16,7 +16,7 @@ node src/cli.mjs apply --config "$work/config.json" --plan "$work/plan.json"
 node src/cli.mjs compare --config examples/openclaw.json --against "$work/config.json"
 ```
 
-最后应看到默认模型变成 `lab/large`。如果计划生成后文件被改动，应用会拒绝，不覆盖别人的修改。Windows 也能盘点、对比和生成计划，但本版不在 Windows 上替换配置文件，实际写入请用 OpenClaw 自带的配置命令。
+最后应看到默认模型变成 `lab/large`。如果计划生成后文件被改动，应用会拒绝，不覆盖别人的修改。macOS 和 Windows 也能盘点、对比和生成计划，但本版只在符合权限要求的 Linux 本地文件系统上替换配置文件，实际写入请用 OpenClaw 自带的配置命令。
 
 | 想做什么 | 命令 | 会动什么 |
 | --- | --- | --- |
@@ -25,8 +25,8 @@ node src/cli.mjs compare --config examples/openclaw.json --against "$work/config
 | 换模型前先看结果 | `plan --config FILE --model PROVIDER/ID --out NEW_FILE` | 只创建一份新计划，不覆盖旧计划；不带 `--out` 不落盘 |
 | 应用审核过的计划 | `apply --config FILE --plan PLAN` | 检查原文件没变，再只改默认模型 |
 
-脚本调用可以加 `--json`。成功的 JSON 在标准输出，失败的错误信息在标准错误；退出码 0 成功、1 失败、2 参数有误、3 文件冲突。`inspect` 不传路径时优先读 `OPENCLAW_CONFIG_PATH`，其次 `OPENCLAW_STATE_DIR/openclaw.json`，最后才是 `~/.openclaw/openclaw.json`。
+脚本调用可以加 `--json`。成功的 JSON 在标准输出，失败的错误信息在标准错误；退出码 0 成功、1 失败、2 参数有误、3 文件冲突。`inspect` 不传路径时优先读 `OPENCLAW_CONFIG_PATH`，其次 `OPENCLAW_STATE_DIR/openclaw.json`，然后根据 `OPENCLAW_PROFILE` 和 `OPENCLAW_HOME` 选择默认或具名配置，通常是 `~/.openclaw/openclaw.json`。不确定时运行原生 `openclaw config file` 后显式传 `--config`。
 
-**哪些情况不要用它来写？** 本地声明不等于能实际调用；需要验证厂商 API 或运行时实际模型，请用 [OpenClaw 官方工具](https://docs.openclaw.ai/gateway/config-agents/models)。含 JSON5 注释、`$include`、软硬链接、特殊共享权限或 ACL 时，请用[原生配置命令](https://docs.openclaw.ai/cli/config)。本工具维护自己的写锁，但不能锁住别的编辑器；应用前请关闭其他编辑器。遇到 `directorySynced: false`，表示替换成功，但不能保证突然掉电后的持久性，应先重新检查结果。变更单不含密钥，但包含路径与模型名，请在本地保存。
+**哪些情况不要用它来写？** 本地声明不等于能实际调用；需要验证厂商 API 或运行时实际模型，请用 [OpenClaw 官方工具](https://docs.openclaw.ai/gateway/config-agents/models)。含 JSON5 注释、`$include`、软硬链接、特殊共享权限或 ACL 时，请用[原生配置命令](https://docs.openclaw.ai/cli/config)。本工具维护自己的写锁，但不能锁住别的编辑器；应用前请关闭其他编辑器。写入仅支持受信任目录下由当前用户持有、权限为 `0600` 的普通 Linux 本地文件。需要保留扩展 ACL、xattr 或 SELinux 标签时使用原生工具。遇到 `directorySynced: false`，表示替换成功，但不能保证突然掉电后的持久性，应先重新检查结果。变更单不含密钥，但包含路径与模型名，请在本地保存。
 
 验证：`npm ci --offline --ignore-scripts` 后运行 `npm run check`，会实际打包、安装和运行生成的可执行入口。旧版 TUI 仅留在 `legacy/v0.1/`，不要按历史脚本安装。更多边界见[英文说明](README.md)。

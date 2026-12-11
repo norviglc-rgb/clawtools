@@ -13,7 +13,7 @@ const fixture = {
   agents: { defaults: { model: { primary: old, fallbacks: ['other/fallback'], extra: 'keep' }, models: { 'native/catalog': { alias: 'Native' }, [next]: {} }, modelPolicy: { allow: [] } } },
   privateData: { apiKey: secret },
 };
-const posix = { skip: process.platform === 'win32' ? 'Private POSIX mode only; Windows edits use native OpenClaw.' : false };
+const posix = { skip: process.platform !== 'linux' ? 'Linux private-file editing only; use native OpenClaw on other platforms.' : false };
 
 async function setup(t, body = JSON.stringify(fixture, null, 2) + '\n') {
   const dir = await mkdtemp(path.join(await realpath(os.tmpdir()), 'clawtools-config-'));
@@ -222,6 +222,16 @@ test('stale plans conflict after file edits or replacement with identical bytes'
   assert.equal(await readFile(file, 'utf8'), current);
 });
 
+test('a plan becomes a conflict when its source is truncated or removed', async t => {
+  const { file } = await setup(t);
+  const initial = await planPrimaryModel(file, next);
+  await writeFile(file, '{');
+  await assert.rejects(applyPrimaryModel(initial), expectCode('CONFLICT'));
+  assert.equal(await readFile(file, 'utf8'), '{');
+  await rm(file);
+  await assert.rejects(applyPrimaryModel(initial), expectCode('CONFLICT'));
+});
+
 test('non-private mode and permission drift are refused', posix, async t => {
   const { file, dir } = await setup(t);
   const initial = await planPrimaryModel(file, next);
@@ -229,6 +239,17 @@ test('non-private mode and permission drift are refused', posix, async t => {
   await assert.rejects(applyPrimaryModel(initial), expectCode('CONFLICT'));
   await assert.rejects(applyPrimaryModel(await planPrimaryModel(file, next)), expectCode('UNSUPPORTED_PERMISSIONS'));
   assert.equal((await lstat(file)).mode & 0o777, 0o640);
+  assert.deepEqual(await readdir(dir), ['openclaw.json']);
+});
+
+test('shared writable parent is refused and parent permission drift invalidates an existing plan', posix, async t => {
+  const { file, dir } = await setup(t);
+  const bytes = await readFile(file);
+  const plan = await planPrimaryModel(file, next);
+  await chmod(dir, 0o770);
+  await assert.rejects(applyPrimaryModel(plan), expectCode('CONFLICT'));
+  await assert.rejects(applyPrimaryModel(await planPrimaryModel(file, next)), expectCode('UNSUPPORTED_PERMISSIONS'));
+  assert.deepEqual(await readFile(file), bytes);
   assert.deepEqual(await readdir(dir), ['openclaw.json']);
 });
 
@@ -276,7 +297,7 @@ test('oversized file and missing path fail', async t => {
   await assert.rejects(inspectConfig(path.join(dir, 'missing.json')), expectCode('NOT_FOUND'));
 });
 
-test('Windows writes explicitly refused rather than risking ACL changes', { skip: process.platform !== 'win32' }, async t => {
+test('non-Linux writes explicitly refused rather than risking ACL changes', { skip: process.platform === 'linux' }, async t => {
   const { file } = await setup(t);
   const before = await readFile(file);
   await assert.rejects(applyPrimaryModel(await planPrimaryModel(file, next)), expectCode('UNSUPPORTED_PERMISSIONS'));
