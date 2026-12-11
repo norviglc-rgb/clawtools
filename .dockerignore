@@ -1,9 +1,4 @@
-node_modules
-coverage
-.git
-.github
-.claude
-.agentflow
-AGENTS
-CHECKPOINTS
-*.log
+**
+!src/
+!src/*.mjs
+!Dockerfile

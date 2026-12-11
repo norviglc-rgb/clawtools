@@ -1,66 +1,32 @@
-# ClawTools
+# ClawTools · 本地模型配置工作台
 
-OpenClaw 安装、配置与管理套件
+想把 OpenClaw 的默认模型从 `lab/small` 换成 `lab/large`，又不想让程序输出密钥或重写整份配置？先用 `inspect` 看本地声明，`plan` 生成变更单，确认了再 `apply`。不调用模型，不联网，运行时无第三方依赖。需要 Node.js 20 或以上。
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Node.js Version](https://img.shields.io/badge/node-%3E%3D%2020.0.0-brightgreen)](package.json)
+## 先试一份样例
 
-## 功能特性
+macOS / Linux，在仓库根目录运行：
 
-- **一键安装** - 一条命令安装 OpenClaw
-- **多版本支持** - 可选择 Stable（稳定版）、Beta（测试版）或 Dev（开发版）通道
-- **Provider 管理** - 配置 API 提供商（OpenAI、Anthropic、MiniMax、智谱）
-- **系统诊断** - 运行系统检查并修复常见问题
-- **备份与恢复** - 保护您的 OpenClaw 配置
-- **文档搜索** - 离线搜索 OpenClaw 文档
-
-## 支持的平台
-
-- Windows (PowerShell)
-- Linux (Ubuntu、Debian、CentOS)
-- macOS
-- WSL (Windows Subsystem for Linux)
-- Docker
-
-## 快速开始
-
-### 安装
-
-```bash
-# Linux/macOS/WSL
-curl -fsSL https://raw.githubusercontent.com/norviglc-rgb/clawtools/master/scripts/install.sh | bash
-
-# Windows (PowerShell)
-iwr -useb https://raw.githubusercontent.com/norviglc-rgb/clawtools/master/scripts/install.ps1 | iex
+```sh
+node src/cli.mjs inspect --config examples/openclaw.json
+work=$(mktemp -d); work=$(cd "$work" && pwd -P)
+cp examples/openclaw.json "$work/config.json" && chmod 600 "$work/config.json"
+node src/cli.mjs plan --config "$work/config.json" --model lab/large --out "$work/plan.json"
+cat "$work/plan.json"
+node src/cli.mjs apply --config "$work/config.json" --plan "$work/plan.json"
+node src/cli.mjs compare --config examples/openclaw.json --against "$work/config.json"
 ```
 
-### 使用
+最后应看到默认模型变成 `lab/large`。如果计划生成后文件被改动，应用会拒绝，不覆盖别人的修改。Windows 也能盘点、对比和生成计划，但本版不在 Windows 上替换配置文件，实际写入请用 OpenClaw 自带的配置命令。
 
-```bash
-clawtools
-```
+| 想做什么 | 命令 | 会动什么 |
+| --- | --- | --- |
+| 看某份配置实际声明了哪些模型 | `inspect --config FILE` | 只读；不输出鉴权字段 |
+| 看两份模型清单有何不同 | `compare --config A --against B` | 只读，不是完整配置差异 |
+| 换模型前先看结果 | `plan --config FILE --model PROVIDER/ID --out NEW_FILE` | 只创建一份新计划，不覆盖旧计划；不带 `--out` 不落盘 |
+| 应用审核过的计划 | `apply --config FILE --plan PLAN` | 检查原文件没变，再只改默认模型 |
 
-## 系统要求
+脚本调用可以加 `--json`。成功的 JSON 在标准输出，失败的错误信息在标准错误；退出码 0 成功、1 失败、2 参数有误、3 文件冲突。`inspect` 不传路径时优先读 `OPENCLAW_CONFIG_PATH`，其次 `OPENCLAW_STATE_DIR/openclaw.json`，最后才是 `~/.openclaw/openclaw.json`。
 
-- Node.js 20+（如未安装会自动安装）
-- npm 或 pnpm
+**哪些情况不要用它来写？** 本地声明不等于能实际调用；需要验证厂商 API 或运行时实际模型，请用 [OpenClaw 官方工具](https://docs.openclaw.ai/gateway/config-agents/models)。含 JSON5 注释、`$include`、软硬链接、特殊共享权限或 ACL 时，请用[原生配置命令](https://docs.openclaw.ai/cli/config)。本工具维护自己的写锁，但不能锁住别的编辑器；应用前请关闭其他编辑器。遇到 `directorySynced: false`，表示替换成功，但不能保证突然掉电后的持久性，应先重新检查结果。变更单不含密钥，但包含路径与模型名，请在本地保存。
 
-## 文档
-
-更多文档请访问 [docs](./docs/) 目录。
-
-## 参与贡献
-
-欢迎贡献！请参阅 [CONTRIBUTING.md](CONTRIBUTING.md) 了解贡献指南。
-
-## 安全
-
-如果您发现安全漏洞，请参阅 [SECURITY.md](SECURITY.md) 了解报告指南。
-
-## 许可证
-
-本项目采用 MIT 许可证 - 详见 [LICENSE](LICENSE)。
-
-## 相关项目
-
-- [OpenClaw](https://github.com/openclaw/openclaw) - 本工具管理的 AI 助手
+验证：`npm ci --offline --ignore-scripts` 后运行 `npm run check`，会实际打包、安装和运行生成的可执行入口。旧版 TUI 仅留在 `legacy/v0.1/`，不要按历史脚本安装。更多边界见[英文说明](README.md)。
