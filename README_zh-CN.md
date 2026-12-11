@@ -27,6 +27,6 @@ node src/cli.mjs compare --config examples/openclaw.json --against "$work/config
 
 脚本调用可以加 `--json`。成功的 JSON 在标准输出，失败的错误信息在标准错误；退出码 0 成功、1 失败、2 参数有误、3 文件冲突。`inspect` 不传路径时优先读 `OPENCLAW_CONFIG_PATH`，其次 `OPENCLAW_STATE_DIR/openclaw.json`，然后根据 `OPENCLAW_PROFILE` 和 `OPENCLAW_HOME` 选择默认或具名配置，通常是 `~/.openclaw/openclaw.json`。不确定时运行原生 `openclaw config file` 后显式传 `--config`。
 
-**哪些情况不要用它来写？** 本地声明不等于能实际调用；需要验证厂商 API 或运行时实际模型，请用 [OpenClaw 官方工具](https://docs.openclaw.ai/gateway/config-agents/models)。含 JSON5 注释、`$include`、软硬链接、特殊共享权限或 ACL 时，请用[原生配置命令](https://docs.openclaw.ai/cli/config)。本工具维护自己的写锁，但不能锁住别的编辑器；应用前请关闭其他编辑器。写入仅支持受信任目录下由当前用户持有、权限为 `0600` 的普通 Linux 本地文件。需要保留扩展 ACL、xattr 或 SELinux 标签时使用原生工具。遇到 `directorySynced: false`，表示替换成功，但不能保证突然掉电后的持久性，应先重新检查结果。变更单不含密钥，但包含路径与模型名，请在本地保存。
+**哪些情况不要用它来写？** 本地声明不等于能实际调用；需要验证厂商 API 或运行时实际模型，请用 [OpenClaw 官方工具](https://docs.openclaw.ai/gateway/config-agents/models)。含 JSON5 注释、`$include`、软硬链接、特殊共享权限或 ACL 时，请用[原生配置命令](https://docs.openclaw.ai/cli/config)。本工具维护自己的写锁，但不能锁住别的编辑器；应用前请关闭其他编辑器。写入仅支持受信任目录下由当前用户持有、权限为 `0600` 的普通 Linux 本地文件。需要保留扩展 ACL、xattr 或 SELinux 标签时使用原生工具。遇到 `directorySynced: false`，表示替换成功，但不能保证突然掉电后的持久性，应先重新检查结果。显式启用 `OPENCLAW_CONFIG_READONLY=1` 或 `OPENCLAW_NIX_MODE=1` 时绝不修改文件。变更单不含密钥，但包含路径与模型名，请在本地保存。
 
 验证：`npm ci --offline --ignore-scripts` 后运行 `npm run check`，会实际打包、安装和运行生成的可执行入口。旧版 TUI 仅留在 `legacy/v0.1/`，不要按历史脚本安装。更多边界见[英文说明](README.md)。

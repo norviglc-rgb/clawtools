@@ -303,3 +303,17 @@ test('non-Linux writes explicitly refused rather than risking ACL changes', { sk
   await assert.rejects(applyPrimaryModel(await planPrimaryModel(file, next)), expectCode('UNSUPPORTED_PERMISSIONS'));
   assert.deepEqual(await readFile(file), before);
 });
+
+for (const name of ['OPENCLAW_CONFIG_READONLY','OPENCLAW_NIX_MODE']) {
+  test(`${name} prevents changed writes but supports inspection and no-op plans`, async t => {
+    const {file}=await setup(t);
+    const planned=await planPrimaryModel(file,next);const unchanged=await planPrimaryModel(file,old);
+    const raw=await readFile(file);const saved=process.env[name];process.env[name]='1';
+    try {
+      assert.equal((await inspectConfig(file)).primary,old);
+      await assert.rejects(applyPrimaryModel(planned),expectCode('READ_ONLY'));
+      assert.deepEqual(await readFile(file),raw);
+      assert.equal((await applyPrimaryModel(unchanged)).changed,false);
+    } finally { if(saved===undefined)delete process.env[name];else process.env[name]=saved; }
+  });
+}

@@ -30,6 +30,7 @@ const MESSAGES = Object.freeze({
   INVALID_PLAN: 'The change plan is malformed or inconsistent. Generate a fresh plan.',
   CONFLICT: 'The configuration or its filesystem identity has changed. Generate a fresh plan.',
   LOCKED: 'Another ClawTools operation holds the configuration lock. Verify that it has finished before trying again.',
+  READ_ONLY: 'OpenClaw is configured as read-only or Nix-managed; this operation will not change the file.',
   UNSUPPORTED_PERMISSIONS: 'Offline writes require Linux local POSIX storage, a caller-owned mode 0600 file and an owner-controlled parent. Use native OpenClaw for other filesystems or permission models.',
   IO_ERROR: 'The configuration operation could not be completed.',
   POST_WRITE_CONFLICT: 'The atomic replacement completed, but its final state could not be confirmed. Inspect the file before retrying.',
@@ -418,6 +419,7 @@ export async function applyPrimaryModel(plan) {
     if (config.inventory.primary !== plan.primary.from) fail('CONFLICT');
     permittedTarget(config.inventory, plan.primary.to);
     if (!plan.changed) return { path: config.filename, fingerprint: config.fingerprint, primary: config.inventory.primary, changed: false };
+    if (['OPENCLAW_CONFIG_READONLY','OPENCLAW_NIX_MODE'].some(key => /^(?:1|true|yes|on)$/i.test(process.env[key]?.trim() ?? ''))) fail('READ_ONLY');
     const mode = await writablePrivateFile(config);
     const parent = path.dirname(config.filename);
     lock = path.join(parent, `.${path.basename(config.filename)}.clawtools.lock`);
