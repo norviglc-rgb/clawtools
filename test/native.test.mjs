@@ -57,6 +57,7 @@ if(is(expectedVersion)) {
     process.exitCode=1;
   } else if(cfg.mode==='get-nonstandard-exit') process.exitCode=7;
   else if(cfg.mode==='get-invalid-json') console.log(SECRET);
+  else if(cfg.mode==='get-error-zero') console.log(JSON.stringify({ok:false,error:{message:SECRET}}));
   else if(cfg.mode==='get-invalid-model') console.log(JSON.stringify({primary:'https://example.invalid/api?key='+SECRET}));
   else if(cfg.mode==='get-invalid-fallbacks') console.log(JSON.stringify({primary:'lab/two',fallbacks:[{apiKey:SECRET}]}));
   else if(cfg.mode==='stdout-limit') process.stdout.write('x'.repeat(1024*1024+1));
@@ -151,6 +152,7 @@ test('invalid native responses map to fixed errors without raw output', async t 
     ['get-unknown-exit','NATIVE_EXECUTION'],
     ['get-nonstandard-exit','NATIVE_EXECUTION'],
     ['get-invalid-json','NATIVE_PROTOCOL'],
+    ['get-error-zero','NATIVE_PROTOCOL'],
     ['get-invalid-model','NATIVE_PROTOCOL'],
     ['get-invalid-fallbacks','NATIVE_PROTOCOL'],
   ]) {
@@ -193,6 +195,7 @@ test('refuses unsafe launch channels, mismatched package bin and invalid source 
   await assert.rejects(inspectNativeConfig(file,{executable:path.join(dir,'does-not-exist')}),safeError('NATIVE_NOT_FOUND'));
   await assert.rejects(inspectNativeConfig(path.join(dir,'does-not-exist.json'),{executable}),safeError('INVALID_PATH'));
   await assert.rejects(inspectNativeConfig(dir,{executable}),safeError('INVALID_PATH'));
+  await assert.rejects(inspectNativeConfig(file,null),safeError('NATIVE_EXECUTION'));
   const rogue=path.join(packageDir,'another.mjs');
   await writeFile(rogue,'throw new Error("must not execute");',{mode:0o700});
   await assert.rejects(inspectNativeConfig(file,{executable:rogue}),safeError('NATIVE_UNSUPPORTED_EXECUTABLE'));

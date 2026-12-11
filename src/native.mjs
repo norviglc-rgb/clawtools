@@ -79,6 +79,7 @@ async function sourceFingerprint(file) {
 // the current Node binary with that absolute entry as a literal argument.
 // This validates shape, not publisher authenticity: the installation must be trusted.
 const versionPattern = /^\d{4}\.\d{1,2}\.\d{1,2}(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?$/;
+const validVersion = value => typeof value === 'string' && value.length <= 80 && versionPattern.test(value);
 async function jsEntry(entry) {
   let directory = path.dirname(entry);
   for (let depth = 0; depth < 5; depth++) {
@@ -88,7 +89,7 @@ async function jsEntry(entry) {
       if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_MANIFEST) fail('NATIVE_UNSUPPORTED_EXECUTABLE');
       const manifest = JSON.parse(utf8(await readFile(manifestPath)));
       const declared = typeof manifest.bin === 'string' && manifest.name === 'openclaw' ? manifest.bin : manifest.bin?.openclaw;
-      if (manifest.name !== 'openclaw' || !versionPattern.test(manifest.version ?? '') || typeof declared !== 'string' || path.isAbsolute(declared)) fail('NATIVE_UNSUPPORTED_EXECUTABLE');
+      if (manifest.name !== 'openclaw' || !validVersion(manifest.version) || typeof declared !== 'string' || path.isAbsolute(declared)) fail('NATIVE_UNSUPPORTED_EXECUTABLE');
       const bin = path.resolve(directory, declared);
       const relative = path.relative(directory, bin);
       if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative) || !samePath(await realpath(bin), entry)) fail('NATIVE_UNSUPPORTED_EXECUTABLE');
@@ -299,7 +300,7 @@ function checkedVersion(result, expected) {
   try { text = utf8(result.stdout).trim(); }
   catch { fail('NATIVE_PROTOCOL'); }
   const match = /^OpenClaw (\S+)(?: \([0-9a-f]{7,64}\))?$/.exec(text);
-  if (!match || !versionPattern.test(match[1]) || (expected !== null && match[1] !== expected)) fail('NATIVE_PROTOCOL');
+  if (!match || !validVersion(match[1]) || (expected !== null && match[1] !== expected)) fail('NATIVE_PROTOCOL');
   return match[1];
 }
 
@@ -331,6 +332,7 @@ function selectedModels(result) {
   let fallbacks = [];
   if (typeof value === 'string') primary = value;
   else if (record(value)) {
+    if (!own(value, 'primary') && !own(value, 'fallbacks') && Object.keys(value).length) fail('NATIVE_PROTOCOL');
     if (own(value, 'primary')) primary = value.primary;
     if (own(value, 'fallbacks')) fallbacks = value.fallbacks;
   } else fail('NATIVE_PROTOCOL');
@@ -344,7 +346,9 @@ function selectedModels(result) {
  * Config get validates the declared selection, not the provider catalog.
  * No OS-level sandbox is imposed on the trusted native executable.
  */
-export async function inspectNativeConfig(filePath, { executable, timeoutMs = DEFAULT_TIMEOUT } = {}) {
+export async function inspectNativeConfig(filePath, options = {}) {
+  if (!record(options) || Object.keys(options).some(key => !['executable', 'timeoutMs'].includes(key))) fail('NATIVE_EXECUTION');
+  const { executable, timeoutMs = DEFAULT_TIMEOUT } = options;
   if (!Number.isInteger(timeoutMs) || timeoutMs < 25 || timeoutMs > 120_000) fail('NATIVE_EXECUTION');
   const file = selectedConfig(filePath);
   let initial, directory, result, failure;
