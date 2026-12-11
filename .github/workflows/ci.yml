@@ -43,6 +43,9 @@ jobs:
           package-manager-cache: false
       - name: Install pinned upstream CLI in a temporary prefix (no lifecycle hooks)
         run: npm install --prefix "${{ runner.temp }}/openclaw-smoke" --ignore-scripts --omit=optional --no-audit --no-fund openclaw@2026.12.8
+      - name: Install the official Windows filesystem backend omitted by the minimal fixture install
+        if: runner.os == 'Windows'
+        run: npm install --prefix "${{ runner.temp }}/openclaw-smoke" --ignore-scripts --omit=optional --no-audit --no-fund @openclaw/fs-safe-win32-x64-msvc@0.28.2
       - name: Validate synthetic JSON5 and includes through the real upstream CLI
         env:
           CLAWTOOLS_OPENCLAW_BIN: ${{ runner.temp }}/openclaw-smoke/node_modules/openclaw/openclaw.mjs
