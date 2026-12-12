@@ -3,14 +3,15 @@ import { constants } from 'node:fs';
 import { open, lstat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { inspectNativeConfig, NativeError } from './native.mjs';
+import { compareNativeConfigs, inspectNativeConfig, selectionDigest, NativeError } from './native.mjs';
 import { applyPrimaryModel, inspectConfig, planPrimaryModel, ConfigError } from './config.mjs';
 
 const spec = {
   schema: 'clawtools.v1',
-  version: '0.3.0',
+  version: '0.4.0',
   commands: {
-    'inspect-native': 'Ask an installed OpenClaw CLI to parse the selected profile and validate the source; no model availability probe.',
+    'compare-native': 'Compare native primary and ordered fallbacks with --against FILE or --against-digest ID. With --check, differences exit 4.',
+    'inspect-native': 'Use --digest for a path-free selection ID. Ask an installed OpenClaw CLI to parse the selected profile and validate the source; no model availability probe.',
     inspect: 'Inventory model IDs declared in a local OpenClaw config; never contacts providers.',
     compare: 'Compare two declared model inventories and their primary selections.',
     plan: 'Preview a primary-model change. Use --out FILE to save a new plan.',
@@ -18,14 +19,16 @@ const spec = {
     help: 'Show usage or, with --json, the machine contract.',
     version: 'Show version.'
   },
-  exits: {success: 0, usage: 2, failure: 1, conflict: 3},
+  exits: {success: 0, usage: 2, failure: 1, conflict: 3, drift: 4},
   inspectSelection: ['--config', 'OPENCLAW_CONFIG_PATH', 'OPENCLAW_STATE_DIR/openclaw.json', 'OPENCLAW_HOME or OS home with OPENCLAW_PROFILE'],
-  json: 'One JSON record on stdout for success; on stderr for failure. No logs on success.'
+  json: 'One JSON record on stdout for success or drift; on stderr for failure. No logs on success.'
 };
-const help = `ClawTools 0.3 · local OpenClaw model configuration
+const help = `ClawTools 0.4 · local OpenClaw model configuration
 
   clawtools inspect [--config FILE] [--json]
-  clawtools inspect-native --config FILE [--native-bin OPENCLAW] [--json]
+  clawtools inspect-native --config FILE [--native-bin OPENCLAW] [--digest] [--json]
+  clawtools compare-native --config FILE (--against FILE | --against-digest ID)
+                           [--native-bin OPENCLAW] [--check] [--json]
   clawtools compare --config FILE --against FILE [--json]
   clawtools plan --config FILE --model PROVIDER/MODEL [--out NEW_FILE] [--json]
   clawtools apply --config FILE --plan FILE [--json]
@@ -37,6 +40,9 @@ directory under OPENCLAW_HOME (or OS home). Other commands require explicit
 paths. For a service, legacy layout, or runtime-only selector, pass the path
 reported by native OpenClaw's config file command explicitly.
 The inventory describes local declarations, not working API credentials.
+Native comparison checks default model and fallback order only. --digest
+prints the selection ID without names or paths. --check exits 4 on a
+difference (normal report on stdout); errors still go to stderr.
 Plans describe one change without copying config values or calling a model.
 Actual offline changes require a supported private Linux configuration file.
 Use native OpenClaw on other platforms, for JSON5/includes, and for full
@@ -47,7 +53,9 @@ class CliError extends Error {
 }
 const usage = msg => { throw new CliError('USAGE', msg, 2); };
 const flags = {
-  'inspect-native': ['config','native-bin','json'], inspect: ['config','json'], compare: ['config','against','json'],
+  'compare-native': ['config','against','against-digest','native-bin','check','json'],
+  'inspect-native': ['config','native-bin','digest','json'],
+  inspect: ['config','json'], compare: ['config','against','json'],
   plan: ['config','model','out','json'], apply: ['config','plan','json'],
   help: ['json'], version: ['json']
 };
@@ -60,12 +68,16 @@ function parse(args) {
   for(let i=0;i<rest.length;i++){
     const key = rest[i].startsWith('--') ? rest[i].slice(2) : '';
     if(!flags[command].includes(key) || Object.hasOwn(opts,key)) usage('Unknown or duplicate option for this command. Run clawtools help.');
-    if(key==='json') opts.json = true;
+    if(['json','digest','check'].includes(key)) opts[key] = true;
     else if(!rest[i+1] || rest[i+1].startsWith('--')) usage('Missing option value. Run clawtools help.');
     else opts[key] = rest[++i];
   }
-  const needs = {'inspect-native':['config'],compare:['config','against'],plan:['config','model'],apply:['config','plan']}[command] ?? [];
+  const needs = {'compare-native':['config'],'inspect-native':['config'],compare:['config','against'],plan:['config','model'],apply:['config','plan']}[command] ?? [];
   for (const key of needs) if (!opts[key]) usage('Missing required --'+key+'. Run clawtools help.');
+  if(command==='compare-native') {
+    if(!!opts.against===!!opts['against-digest']) usage('Choose exactly one of --against FILE and --against-digest ID.');
+    if(opts['against-digest'] && !/^ocsel-v1:[0-9a-f]{64}$/.test(opts['against-digest'])) usage('Use the ID from inspect-native --digest.');
+  }
   return {command,opts};
 }
 // OpenClaw's documented environment selection (not runtime discovery).
@@ -133,6 +145,13 @@ function human(command,r) {
   const safe = s => JSON.stringify(s); // Escape embedded control characters in human output.
   if(command==='help') return help;
   if(command==='version') return spec.version+'\n';
+  if(command==='compare-native') {
+    const outcome = r.equal ? 'Default model and fallback sequence match.' : 'Default model or fallback sequence differs.';
+    if(r.expectedDigest) return outcome+'\nExpected: '+r.expectedDigest+'\nObserved: '+r.digest+'\n';
+    return outcome+'\nPrimary: '+safe(r.primary.from)+' → '+safe(r.primary.to)+
+      '\nFallbacks: '+safe(r.fallbacks.from)+' → '+safe(r.fallbacks.to)+'\nProvider connectivity: not tested.\n';
+  }
+  if(command==='inspect-native' && r.digest) return r.digest+'\n';
   if(command==='inspect-native') return 'Configuration: '+safe(r.path)+'\nResolved by OpenClaw '+safe(r.nativeVersion)+'; configuration valid.\nPrimary: '+safe(r.primary)+'\nFallbacks: '+r.fallbacks.map(safe).join(', ')+'\nProvider connectivity: not tested.\n';
   if(command==='inspect') return 'Configuration: '+safe(r.path)+'\nPrimary: '+safe(r.primary)+'\nDeclared model references ('+r.modelReferences.length+'):\n'+r.modelReferences.map(x=>'  '+safe(x)+'\n').join('');
   if(command==='compare') return 'Primary: '+safe(r.primary.from)+' → '+safe(r.primary.to)+'\n'+r.added.map(x=>'+ '+safe(x)+'\n').join('')+r.removed.map(x=>'- '+safe(x)+'\n').join('')+(r.equal?'No differences in the declared inventory or primary.\n':'');
@@ -146,7 +165,19 @@ try {
   let r;
   if(command==='help') r=spec;
   else if(command==='version') r={version:spec.version};
-  else if(command==='inspect-native') r=await inspectNativeConfig(selected,{executable:opts['native-bin']});
+  else if(command==='inspect-native') {
+    const selection=await inspectNativeConfig(selected,{executable:opts['native-bin']});
+    r=opts.digest ? {digest:selectionDigest(selection)} : selection;
+  } else if(command==='compare-native') {
+    const options={executable:opts['native-bin']};
+    if(opts.against) r=await compareNativeConfigs(selected,path.resolve(opts.against),options);
+    else {
+      const digest=selectionDigest(await inspectNativeConfig(selected,options));
+      const expectedDigest=opts['against-digest'];
+      r={equal:digest===expectedDigest,digest,expectedDigest};
+    }
+    if(opts.check && !r.equal) process.exitCode=spec.exits.drift;
+  }
   else if(command==='inspect') {
     try { r=await inspectConfig(selected); }
     catch (err) {

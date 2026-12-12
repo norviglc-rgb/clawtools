@@ -12,6 +12,24 @@ node src/cli.mjs inspect-native --config /绝对路径/openclaw.json --native-bi
 
 这里由官方 CLI 验证配置、解析 `$include`，只返回主模型、后备模型及从中提取的标识。不会把 API Key、请求头、服务地址或原生诊断原文输出。验证成功不代表模型在线，也不是完整供应商模型清单。它不调用模型、不启动网关、不写配置，且不把宿主进程中无关环境变量或密钥传给子进程；依赖这些变量的配置可能与真实部署表现不同。如果显式传原生 `.mjs` 入口，当前 Node 还须满足它自己的版本要求；实测的 OpenClaw 2026.12.8 需要 Node 24.16 至低于 25、或 26.1 及以上。多个引用文件不是原子快照：原生校验与读取之间如果有人改了子文件，需重新检查。请只选择可信安装和可信配置，不需要安装原生 CLI 也可以继续用离线命令。
 
+## 两台机器的默认模型和备用顺序一样吗？
+
+旧的 `compare` 看的是配置中声明的模型清单。即使清单相同，备用模型的先后顺序也可能不同。0.4 版的 `compare-native` 用本机 OpenClaw 解析两份配置，分别比较默认主模型和**有顺序的备用模型列表**，重复项也保留。
+
+```sh
+# 同一台机器有两份配置：直接看改了什么
+clawtools compare-native --config baseline.json5 --against candidate.json5 --json
+
+# 两台机器：在 A 上只生成一行指纹，不复制原配置
+clawtools inspect-native --config baseline.json5 --digest
+# 在 B 上把 BASELINE 换成 A 的输出。结果不显示路径和模型名
+clawtools compare-native --config candidate.json5 --against-digest "$BASELINE" --check --json
+```
+
+加 `--check` 后，一致返回 0，不一致返回 4，**两种情况都从标准输出读结果**。1、2、3 分别表示检查失败、参数错误、文件冲突，不能当成模型配置不同。未加该选项时，两种有效检查都返回 0。原生 CLI 不在搜索路径时，两条命令都可加 `--native-bin`。
+
+指纹只覆盖默认模型标识和备用顺序，不比较别名实际指向、单个 Agent 覆盖规则、鉴权、模型可用性或正在运行的会话。两次读取前后会复核两份主文件，无法锁住所有引用文件。指纹不是加密，常见模型组合可以猜出，请勿公开生产环境指纹。
+
 ## 先试一份样例
 
 Linux，在仓库根目录运行：
@@ -35,7 +53,7 @@ node src/cli.mjs compare --config examples/openclaw.json --against "$work/config
 | 换模型前先看结果 | `plan --config FILE --model PROVIDER/ID --out NEW_FILE` | 只创建一份新计划，不覆盖旧计划；不带 `--out` 不落盘 |
 | 应用审核过的计划 | `apply --config FILE --plan PLAN` | 检查原文件没变，再只改默认模型 |
 
-脚本调用可以加 `--json`。成功的 JSON 在标准输出，失败的错误信息在标准错误；退出码 0 成功、1 失败、2 参数有误、3 文件冲突。`inspect` 不传路径时优先读 `OPENCLAW_CONFIG_PATH`，其次 `OPENCLAW_STATE_DIR/openclaw.json`，然后根据 `OPENCLAW_PROFILE` 和 `OPENCLAW_HOME` 选择默认或具名配置，通常是 `~/.openclaw/openclaw.json`。不确定时运行原生 `openclaw config file` 后显式传 `--config`。
+脚本调用可以加 `--json`。成功的 JSON 在标准输出，失败的错误信息在标准错误；退出码 0 成功、1 失败、2 参数有误、3 文件冲突、4 带 `--check` 比较时发现差异。`inspect` 不传路径时优先读 `OPENCLAW_CONFIG_PATH`，其次 `OPENCLAW_STATE_DIR/openclaw.json`，然后根据 `OPENCLAW_PROFILE` 和 `OPENCLAW_HOME` 选择默认或具名配置，通常是 `~/.openclaw/openclaw.json`。不确定时运行原生 `openclaw config file` 后显式传 `--config`。
 
 **哪些情况不要用它来写？** 本地声明不等于能实际调用；需要验证厂商 API 或运行时实际模型，请用 [OpenClaw 官方工具](https://docs.openclaw.ai/gateway/config-agents/models)。含 JSON5 注释、`$include`、软硬链接、特殊共享权限或 ACL 时，请用[原生配置命令](https://docs.openclaw.ai/cli/config)。本工具维护自己的写锁，但不能锁住别的编辑器；应用前请关闭其他编辑器。写入仅支持受信任目录下由当前用户持有、权限为 `0600` 的普通 Linux 本地文件。需要保留扩展 ACL、xattr 或 SELinux 标签时使用原生工具。遇到 `directorySynced: false`，表示替换成功，但不能保证突然掉电后的持久性，应先重新检查结果。显式启用 `OPENCLAW_CONFIG_READONLY=1` 或 `OPENCLAW_NIX_MODE=1` 时绝不修改文件。变更单不含密钥，但包含路径与模型名，请在本地保存。
 
