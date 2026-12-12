@@ -20,7 +20,12 @@ function run(data,exit,args=standard,human=false){
   assert.equal(result.status,exit,result.stderr);
   assert.doesNotMatch(result.stdout+result.stderr,/PRIVATE_SYNTHETIC|acme|sample-secret|private-url/);
   if(exit===1||exit===2){
-    assert.equal(result.stdout,''); return JSON.parse(result.stderr).error.code;
+    assert.equal(result.stdout,'');
+    const {error}=JSON.parse(result.stderr);
+    assert.equal(error.handoff.recipient,'end-user');
+    assert.equal(error.handoff.decision,'verify-evidence');
+    assert.equal(error.handoff.automaticChange,false);
+    return error.code;
   }
   assert.equal(result.stderr,'');
   if(human)return result.stdout;
@@ -45,10 +50,36 @@ test('old selections and override markers are separate; no identifiers leave the
   assert.deepEqual(run(report(sessions,{activeMinutes:180}),0,['--model','acme/a']),r);
 });
 
-test('accept upstream documented combined refs and nested model IDs, compare exact case',()=>{
-  const sessions=[{model:'acme/repo/B'}, {...row,model:'repo/B'}];
+test('accept documented separate provider field and nested model IDs, compare exact case',()=>{
+  const sessions=[{...row,model:'repo/B'}, {...row,model:'repo/B'}];
   assert.equal(run(report(sessions),0,['--model','acme/repo/B','--check']).verdict,'match');
   assert.equal(run(report(sessions),4,['--model','acme/repo/b','--check']).different,2);
+});
+
+test('a slash is part of the model ID, not evidence of a missing provider',()=>{
+  const r=run(report([{model:'acme/a'},{model:'acme/b',modelProvider:null}]),5);
+  assert.deepEqual(r.unknownRows,[1,2]);
+  assert.equal(r.matching,0);
+  assert.equal(r.different,0);
+  assert.equal(r.handoff.decision,'verify-evidence');
+  assert.equal(r.handoff.recipient,'end-user');
+  assert.equal(r.handoff.automaticChange,false);
+});
+
+test('only the end user chooses in OpenClaw; no commands or global changes',()=>{
+  assert.equal(run(report([row]),0).handoff,null);
+  const diff=report([{...row,model:'b'}]);
+  const {handoff}=run(diff,4);
+  assert.equal(handoff.recipient,'end-user');
+  assert.equal(handoff.surface,'OpenClaw');
+  assert.equal(handoff.decision,'review-selection');
+  assert.equal(handoff.automaticChange,false);
+  assert.equal(handoff.documentation,'https://docs.openclaw.ai/tools/slash-commands');
+  assert.match(run(diff,4,standard,true),/Keep an intentional choice/);
+  assert.doesNotMatch(JSON.stringify(handoff),/command"|sessions.patch|developer|maintainer/);
+  const incomplete=run(report([row,{model:'acme/a'},{...row,model:'b'}]),5);
+  assert.equal(incomplete.handoff.decision,'verify-evidence');
+  assert.match(incomplete.handoff.message,/Do not switch/);
 });
 
 test('missing, invalid, synthetic ACP and unresolved model rows are unknown, not drift',()=>{

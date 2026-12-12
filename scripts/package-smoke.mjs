@@ -25,7 +25,7 @@ try{
   const output=process.platform==='win32' ? execFileSync('cmd.exe',['/d','/s','/c','""'+bin+'.cmd" inspect --config "'+sample+'" --json"'],{encoding:'utf8',windowsVerbatimArguments:true}) : execFileSync(bin,['inspect','--config',sample,'--json'],{encoding:'utf8'});
   const report=JSON.parse(output);assert.equal(report.schema,'clawtools.v1');assert.equal(report.result.primary,'lab/small');
   const input=JSON.stringify({count:2,totalCount:2,activeMinutes:null,hasMore:false,sessions:[
-    {modelProvider:'lab',model:'small'}, {model:'lab/large',key:'PRIVATE_KEY_MARKER'}
+    {modelProvider:'lab',model:'small'}, {modelProvider:'lab',model:'large',key:'PRIVATE_KEY_MARKER'}
   ]});
   const audit=process.platform==='win32' ?
     execFileSync('cmd.exe',['/d','/s','/c','""'+bin+'.cmd" audit-sessions --model lab/small --json"'],{input,encoding:'utf8',windowsVerbatimArguments:true}) :
@@ -34,11 +34,15 @@ try{
   assert.doesNotMatch(audit,/PRIVATE_KEY_MARKER|lab\//);
   const script=`import {reviewSessions} from 'clawtools/session-harness';
     const read=async({args})=>JSON.stringify({count:1,totalCount:args.includes('all')?1:2,
-      activeMinutes:null,hasMore:!args.includes('all'),sessions:[{agentId:'main',model:'lab/b'}]});
+      activeMinutes:null,hasMore:!args.includes('all'),sessions:[{agentId:'main',modelProvider:'lab',model:'b'}]});
     console.log(JSON.stringify(await reviewSessions({agent:'main',model:'lab/a',read})));`;
   const sdk=JSON.parse(execFileSync(process.execPath,['--input-type=module','-e',script],{cwd:consumer,encoding:'utf8'}));
   assert.equal(sdk.reads,2);assert.equal(sdk.action,'inspect-rows');
   assert.deepEqual(sdk.report.differentRows,[1]);
+  assert.deepEqual(sdk.handoff,JSON.parse(audit).result.handoff);
+  assert.equal(sdk.handoff.recipient,'end-user');
+  assert.equal(sdk.handoff.automaticChange,false);
+  console.log('PASS: CLI and SDK → same end-user handoff, no session change');
   console.log('PASS: installed session harness → truncated page → full export → inspect');
   console.log('PASS: installed shim → piped session-list comparison');
   console.log('PASS: offline npm pack → install → real CLI shim → inspect synthetic inventory');

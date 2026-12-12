@@ -6,6 +6,8 @@ What would change if you switched from `lab/small` to `lab/large`? ClawTools inv
 
 ## Which sessions still show a different model after a switch?
 
+**ClawTools reports. The person using the chat decides in OpenClaw.** A different model may be intentional. Never reset sessions or change a global default to clear an audit. After checking the affected chat with `/model status`, the end user can keep their choice or use the [OpenClaw model selector](https://docs.openclaw.ai/tools/slash-commands) for that chat. When changing only one session, use explicit session scope (`-s`). There is no automatic switch or notification to project developers.
+
 Choose one agent and its expected provider/model. The first command is OpenClaw's own local listing (it may consult its Gateway). ClawTools reads only the piped JSON, not the config, credentials, transcripts or a live database:
 
 ```sh
@@ -17,7 +19,7 @@ If the report says **Different rows: 2, 4** and **Override markers: 2**, both re
 For automation add `--check --json`. Read stdout for all three verdicts: **0** all displayed selections match, **4** at least one differs, **5** inconclusive (empty, truncated or unknown rows; takes priority over 4). Known differences remain in `differentRows`. Without `--check` all three exit 0. Invalid exports fail on stderr. Upstream `--active 120` restricts the conclusion to that activity window. Use `--all-agents` only when all agents should share one target.
 
 - Positions start at 1 in **this export**; a new listing can reorder rows. The text view shows up to 20 positions per category; JSON includes all. ClawTools never prints session keys, agent/model names or paths here. Keep the original list private. To correlate locally in PowerShell 7, capture once: `$data = openclaw sessions --agent main --limit all --json | Out-String`, then `$data | clawtools audit-sessions --model lab/large --json`. Inspect row 2 locally with `($data | ConvertFrom-Json).sessions[1].key`. Do not paste raw data into a ticket.
-- Requires an [OpenClaw CLI export](https://docs.openclaw.ai/cli/sessions) with `count`, `totalCount`, `hasMore`, `activeMinutes`, and `sessions`. Piped strict UTF-8 JSON, 8 MiB, depth 128, 250,000 syntax nodes, no duplicate keys or includes. Narrow by agent or activity if needed. Model references are case-sensitive: either separate `modelProvider` and `model` (nested model IDs allowed), or a full `provider/model` in `model` alone. No alias resolution. Missing or unsupported IDs and synthetic ACP labels are unknown.
+- Requires an [OpenClaw CLI export](https://docs.openclaw.ai/cli/sessions) with `count`, `totalCount`, `hasMore`, `activeMinutes`, and `sessions`. Piped strict UTF-8 JSON, 8 MiB, depth 128, 250,000 syntax nodes, no duplicate keys or includes. Narrow by agent or activity if needed. Model references are case-sensitive: compare the separate `modelProvider` and `model` fields. Model IDs may contain slashes. As of 0.7, a missing provider is **unknown**, even if `model` looks like `provider/model`. No alias resolution. Missing or unsupported IDs and synthetic ACP labels are unknown.
 - A listing can display a configured default even when no turn ran. Session-specific settings, fallback and channel routing can be intentional. See [the evidence and limitations](ROADMAP.md#why-check-session-lists).
 
 ## Deterministic session review for a workflow
@@ -49,6 +51,8 @@ The caller owns the trusted installation, environment, adapter and cancellation.
 | `hold` | `empty-list`, `omitted-rows`, `unknown-model` (possibly with `model-difference`) | Insufficient evidence. Preserve known differences, never call this a pass. |
 | `hold` | `invalid-request`, `wrong-scope`, `invalid-export`, `export-too-large`, `source-unavailable`, `read-timeout` | Review adapter/input. No old data or arbitrary exception text is returned. |
 
+The CLI (`result.handoff` or `error.handoff`) and SDK (`handoff`) return a display-only decision for the **end user**: `recipient: "end-user"`, `surface: "OpenClaw"`, `automaticChange: false`, a message, a documentation link and a decision. Show `review-selection` locally for confirmed differences. For `verify-evidence`, check the input first; do not propose changing models based on missing evidence. A match gives `null`. The host must not execute the message as a command, open a maintainer ticket, or bind a result to `apply`.
+
 This is a finite check, not a persistent scheduler. Call it on a configuration change or deployment verification event. No account, model subscription, or additional service is needed by the harness itself.
 
 ## Try it on a copy (Linux)
@@ -65,7 +69,7 @@ node src/cli.mjs apply --config "$work/config.json" --plan "$work/plan.json"
 node src/cli.mjs compare --config examples/openclaw.json --against "$work/config.json"
 ```
 
-Expected: the primary changes from `lab/small` to `lab/large`. A second application of the old plan fails with a conflict; create a new plan instead. Neither model is contacted. For a local installation without trusting a published package name: `npm pack --ignore-scripts`, then `npm install --global --ignore-scripts ./clawtools-0.6.0.tgz`.
+Expected: the primary changes from `lab/small` to `lab/large`. A second application of the old plan fails with a conflict; create a new plan instead. Neither model is contacted. For a local installation without trusting a published package name: `npm pack --ignore-scripts`, then `npm install --global --ignore-scripts ./clawtools-0.7.0.tgz`.
 
 ## For JSON5, includes, or a native deployment
 
@@ -131,7 +135,7 @@ npm ci --offline --ignore-scripts
 npm run check
 ```
 
-A green GitHub Actions run also provides a `clawtools-npm-tarball` artifact with a tarball and SHA256SUMS. From its extracted directory, run `sha256sum -c SHA256SUMS` (or `shasum -a 256 -c SHA256SUMS` on macOS) and `npm install --global --ignore-scripts ./clawtools-0.6.0.tgz`. No npm registry publication is implied.
+A green GitHub Actions run also provides a `clawtools-npm-tarball` artifact with a tarball and SHA256SUMS. From its extracted directory, run `sha256sum -c SHA256SUMS` (or `shasum -a 256 -c SHA256SUMS` on macOS) and `npm install --global --ignore-scripts ./clawtools-0.7.0.tgz`. No npm registry publication is implied.
 
 The package smoke check builds the tarball, installs that tarball into a fresh consumer and runs its generated `clawtools` executable on synthetic data. Local unit/CLI tests use no accounts. A green build is not a provider connectivity test.
 

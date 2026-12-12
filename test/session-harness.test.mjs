@@ -22,6 +22,14 @@ async function run(values,extra={}){
   assert.doesNotMatch(JSON.stringify(response),/DO_NOT_ECHO|lab\/|agent:|main/);
   assert.equal(response.schema,'clawtools.session-review.v1');
   assert.equal(response.reads,calls.length);
+  if(response.action==='accept-list') assert.equal(response.handoff,null);
+  else {
+    assert.equal(response.handoff.recipient,'end-user');
+    assert.equal(response.handoff.surface,'OpenClaw');
+    assert.equal(response.handoff.automaticChange,false);
+    assert.equal(response.handoff.decision,response.action==='hold'?'verify-evidence':'review-selection');
+    if(response.report) assert.deepEqual(response.report.handoff,response.handoff);
+  }
   return {response,calls};
 }
 test('routine pass uses a single bounded read and never asks a planner',async()=>{
@@ -65,6 +73,16 @@ test('scope mismatch, invalid input and malformed upstream reports never pass',a
     assert.deepEqual((await run([],opts)).response.reasons,['invalid-request']);
   }
 });
+test('missing provider never infers a selection or triggers any automatic change',async()=>{
+  for(const model of ['lab/a','lab/b','lab/repo/family']){
+    const {response,calls}=await run([list([{agentId:'main',model}])]);
+    assert.equal(response.action,'hold');
+    assert.deepEqual(response.reasons,['unknown-model']);
+    assert.equal(response.handoff.recipient,'end-user');
+    assert.deepEqual(calls,[['sessions','--agent','main','--json']]);
+  }
+});
+
 test('unresponsive reads are aborted, never retried or treated as a clean result',async()=>{
   let calls=0,aborted=false;
   const result=await reviewSessions({agent:'main',model:'lab/a',timeoutMs:30,read:({signal})=>{
@@ -75,5 +93,6 @@ test('unresponsive reads are aborted, never retried or treated as a clean result
   assert.equal(aborted,true);
   assert.equal(calls,1);
   assert.equal(result.action,'hold');
+  assert.equal(result.handoff.recipient,'end-user');
   assert.deepEqual(result.reasons,['read-timeout']);
 });
