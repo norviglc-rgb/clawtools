@@ -478,3 +478,6 @@ export async function applyPrimaryModel(plan) {
     }
   }
 }
+
+// Shared bounded JSON and provider/model grammar for the session-list audit.
+export {parseStrict, validPart, validReference};

@@ -178,6 +178,39 @@ try {
     assert.equal(result.equal,false);
     assert.equal(result.expectedDigest,digest);
   });
+  check('real SDK store → sessions --json → independent mismatch and override counts',()=>{
+    const dir=path.join(temporary,'session-fixture');
+    fs.mkdirSync(dir,{mode:0o700});
+    const file=path.join(dir,'openclaw.json');
+    fs.writeFileSync(file,JSON.stringify({agents:{defaults:{model:{primary:'lab/two'}}}}),{mode:0o600});
+    const env={...childEnv,HOME:dir,USERPROFILE:dir,OPENCLAW_HOME:dir,OPENCLAW_STATE_DIR:path.join(dir,'state'),
+      OPENCLAW_CONFIG_PATH:file, OPENCLAW_OFFLINE:'1',OPENCLAW_NO_AUTO_UPDATE:'1',CLAWTOOLS_FIXTURE_OPENCLAW:nativeBin};
+    const run=(args,input)=>spawnSync(process.execPath,args,{cwd:dir,env,input,encoding:'utf8',timeout:90000});
+    const seed=run([fileURLToPath(new URL('./seed-sessions.mjs',import.meta.url))]);
+    assert.ifError(seed.error);
+    // Only this disposable, synthetic SDK invocation has diagnostic output.
+    // Restrict it to the exception class/code and first error line, never
+    // a minified source line, full environment, config, or nested error dump.
+    if(seed.status!==0) {
+      const error=seed.stderr.split(/\r?\n/).find(s=>/^[A-Za-z]*Error(?: \[\w+\])?:/.test(s));
+      const frame=seed.stderr.split(/\r?\n/).find(s=>/^ +at /.test(s));
+      console.log('SDK seed failure:',(error??'no diagnostic').slice(0,240),(frame??'').slice(0,170));
+    }
+    assert.equal(seed.status,0,'failed to seed the upstream synthetic session store');
+    const list=run([nativeBin,'sessions','--agent','main','--limit','all','--json']);
+    assert.ifError(list.error);
+    assert.equal(list.status,0,'upstream session export failed');
+    const audit=run([cli,'audit-sessions','--model','lab/two','--json','--check'],list.stdout);
+    assert.ifError(audit.error);
+    assert.equal(audit.status,4,'expected a model difference');
+    assert.equal(audit.stderr,'');
+    assert.doesNotMatch(audit.stdout,/synthetic|agent:main|lab|openclaw-agent/);
+    const r=JSON.parse(audit.stdout).result;
+    assert.equal(r.matching,2);assert.equal(r.different,2);assert.equal(r.unknown,0);
+    const rows=JSON.parse(list.stdout).sessions;
+    assert.deepEqual(r.overrideRows.map(n=>rows[n-1].sessionId),['synthetic-2']);
+    assert.deepEqual(r.differentRows.map(n=>rows[n-1].sessionId).sort(),['synthetic-0','synthetic-2']);
+  });
   check('all synthetic home and source content hashes and modes unchanged',()=>{assert.deepEqual(snapshot(home),before);assert.equal(fs.existsSync(includedAgents),true);});
   console.log(`Native acceptance: ${pass} passed, ${fail} failed.`);
   process.exitCode=fail?1:0;

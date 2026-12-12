@@ -2,6 +2,47 @@
 
 想把 OpenClaw 的默认模型从 `lab/small` 换成 `lab/large`，又不想让程序输出密钥或重写整份配置？先用 `inspect` 看本地声明，`plan` 生成变更单，确认了再 `apply`。不调用模型，不联网，运行时无第三方依赖。需要 Node.js 20 或以上。
 
+## 已切换默认模型，旧会话还显示原来的模型吗？
+
+把 `main` 和 `lab/large` 换成要核对的 Agent 和目标模型。下面这条命令从 OpenClaw 获取会话列表，不读聊天正文，也不会重置会话。
+
+```sh
+openclaw sessions --agent main --limit all --json | clawtools audit-sessions --model lab/large
+```
+
+如果输出是 `Different rows: 2, 4` 和 `Override markers: 2`，说明**第 2、4 行显示的模型与预期不同，只有第 2 行带有单独指定模型或供应商的标记**。不要把这两行都当成错误，也不要因此重置所有会话。
+
+- 先核对那一行对应的会话，发送 `/model status`。如果要定位，请在本机保留同一次导出的数组顺序（序号从 1 开始）；重新导出时顺序可能已经改变。ClawTools 不打印会话、Agent、模型名或路径。**原始导出含隐私信息，不要发给他人。**
+- 如果是**新建**聊天仍记得旧选择，先看 [OpenClaw 内置选项](https://docs.openclaw.ai/gateway/config-gateway) `gateway.controlUi.newSessionModelDefaults`。默认 `last-used` 记住上次选择，`configured` 跟随配置；不影响已有聊天。本工具不改这个选项。
+- 需要自动化时加 `--check --json`。0 表示本次导出范围内全部相同；4 表示有差异；5 表示列表为空、被截断或有无法判断的行，即使已发现差异也返回 5。三种结果从标准输出读取，错误仍走标准错误。若只关注近期会话，可在上游加 `--active 120`，结论也仅针对这两小时。
+- 这是**列表核对**，不是账单或实际执行证明。渠道映射或路由回退可能使实际模型不同。不要把未验证的账单节省额作为结论。输入上限 8 MiB，须为 UTF-8 且包含完整分页字段；详见[选型依据和验证方法](ROADMAP.md#why-check-session-lists)。
+
+## 给工作流调用，不必每次请模型读日志
+
+本地安装包除了命令行，还提供 `clawtools/session-harness`。宿主只负责调用可信的原版 OpenClaw，检查逻辑不依赖任何大模型。示例中将绝对路径和预期模型替换成自己的：
+
+```js
+import { reviewSessions } from 'clawtools/session-harness';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+const run = promisify(execFile);
+const result = await reviewSessions({
+  agent: 'main', model: 'lab/large',
+  read: async ({args, signal}) => (await run(process.execPath,
+    ['/path/to/openclaw.mjs', ...args],
+    {signal, encoding:'buffer', maxBuffer:8 * 1024 * 1024})).stdout
+});
+console.log(JSON.stringify(result));
+```
+
+工作流按 `action` 分支，不解析自然语言：
+
+- `accept-list`：该 Agent 的列表齐全且显示一致，结束这次核对。不能据此认定推理或计费正常。
+- `inspect-rows`：列出待核对的行，保留单独指定标记，不修改原会话。
+- `hold`：列表为空、覆盖不全、Agent 不符、源不可用或超时。按 `reasons` 定位，别把缺数据当通过。
+
+如果第一页被截断，程序自动用 `--limit all` 重读**一次**，只采用第二次完整结果判定是否通过。读失败不重放旧结论，不无限重试。每次默认超时 30 秒，宿主必须响应取消信号。程序不从原始数据中拼接命令，也不需要把会话内容发给模型。完整接口见[英文说明](README.md#deterministic-session-review-for-a-workflow)。
+
 ## 已安装 OpenClaw？直接读 JSON5 和包含文件
 
 ```sh
@@ -53,7 +94,7 @@ node src/cli.mjs compare --config examples/openclaw.json --against "$work/config
 | 换模型前先看结果 | `plan --config FILE --model PROVIDER/ID --out NEW_FILE` | 只创建一份新计划，不覆盖旧计划；不带 `--out` 不落盘 |
 | 应用审核过的计划 | `apply --config FILE --plan PLAN` | 检查原文件没变，再只改默认模型 |
 
-脚本调用可以加 `--json`。成功的 JSON 在标准输出，失败的错误信息在标准错误；退出码 0 成功、1 失败、2 参数有误、3 文件冲突、4 带 `--check` 比较时发现差异。`inspect` 不传路径时优先读 `OPENCLAW_CONFIG_PATH`，其次 `OPENCLAW_STATE_DIR/openclaw.json`，然后根据 `OPENCLAW_PROFILE` 和 `OPENCLAW_HOME` 选择默认或具名配置，通常是 `~/.openclaw/openclaw.json`。不确定时运行原生 `openclaw config file` 后显式传 `--config`。
+脚本调用可以加 `--json`。成功的 JSON 在标准输出，失败的错误信息在标准错误；退出码 0 成功、1 失败、2 参数有误、3 文件冲突、4 带 `--check` 比较时发现差异、5 带 `--check` 核对会话列表时证据不全。`inspect` 不传路径时优先读 `OPENCLAW_CONFIG_PATH`，其次 `OPENCLAW_STATE_DIR/openclaw.json`，然后根据 `OPENCLAW_PROFILE` 和 `OPENCLAW_HOME` 选择默认或具名配置，通常是 `~/.openclaw/openclaw.json`。不确定时运行原生 `openclaw config file` 后显式传 `--config`。
 
 **哪些情况不要用它来写？** 本地声明不等于能实际调用；需要验证厂商 API 或运行时实际模型，请用 [OpenClaw 官方工具](https://docs.openclaw.ai/gateway/config-agents/models)。含 JSON5 注释、`$include`、软硬链接、特殊共享权限或 ACL 时，请用[原生配置命令](https://docs.openclaw.ai/cli/config)。本工具维护自己的写锁，但不能锁住别的编辑器；应用前请关闭其他编辑器。写入仅支持受信任目录下由当前用户持有、权限为 `0600` 的普通 Linux 本地文件。需要保留扩展 ACL、xattr 或 SELinux 标签时使用原生工具。遇到 `directorySynced: false`，表示替换成功，但不能保证突然掉电后的持久性，应先重新检查结果。显式启用 `OPENCLAW_CONFIG_READONLY=1` 或 `OPENCLAW_NIX_MODE=1` 时绝不修改文件。变更单不含密钥，但包含路径与模型名，请在本地保存。
 

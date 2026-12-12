@@ -4,6 +4,53 @@
 
 What would change if you switched from `lab/small` to `lab/large`? ClawTools inventories references declared in the file, compares two configurations, and gives you a plan you can review before writing. No provider calls, installation hooks, network access or runtime dependencies are needed to run it. Requires Node.js 20 or newer.
 
+## Which sessions still show a different model after a switch?
+
+Choose one agent and its expected provider/model. The first command is OpenClaw's own local listing (it may consult its Gateway). ClawTools reads only the piped JSON, not the config, credentials, transcripts or a live database:
+
+```sh
+openclaw sessions --agent main --limit all --json | clawtools audit-sessions --model lab/large
+```
+
+If the report says **Different rows: 2, 4** and **Override markers: 2**, both reported models differ from the target, but only row 2 carries a model or provider override marker. This does **not** prove who chose it, what executed, or what was billed. Use [`/model status`](https://docs.openclaw.ai/cli/models) in the relevant chat. If fresh chats remember the last model, check [`gateway.controlUi.newSessionModelDefaults`](https://docs.openclaw.ai/gateway/config-gateway): `configured` follows configured defaults on fresh drafts; `last-used` remembers a pick. Neither changes existing conversations.
+
+For automation add `--check --json`. Read stdout for all three verdicts: **0** all displayed selections match, **4** at least one differs, **5** inconclusive (empty, truncated or unknown rows; takes priority over 4). Known differences remain in `differentRows`. Without `--check` all three exit 0. Invalid exports fail on stderr. Upstream `--active 120` restricts the conclusion to that activity window. Use `--all-agents` only when all agents should share one target.
+
+- Positions start at 1 in **this export**; a new listing can reorder rows. The text view shows up to 20 positions per category; JSON includes all. ClawTools never prints session keys, agent/model names or paths here. Keep the original list private. To correlate locally in PowerShell 7, capture once: `$data = openclaw sessions --agent main --limit all --json | Out-String`, then `$data | clawtools audit-sessions --model lab/large --json`. Inspect row 2 locally with `($data | ConvertFrom-Json).sessions[1].key`. Do not paste raw data into a ticket.
+- Requires an [OpenClaw CLI export](https://docs.openclaw.ai/cli/sessions) with `count`, `totalCount`, `hasMore`, `activeMinutes`, and `sessions`. Piped strict UTF-8 JSON, 8 MiB, depth 128, 250,000 syntax nodes, no duplicate keys or includes. Narrow by agent or activity if needed. Model references are case-sensitive: either separate `modelProvider` and `model` (nested model IDs allowed), or a full `provider/model` in `model` alone. No alias resolution. Missing or unsupported IDs and synthetic ACP labels are unknown.
+- A listing can display a configured default even when no turn ran. Session-specific settings, fallback and channel routing can be intentional. See [the evidence and limitations](ROADMAP.md#why-check-session-lists).
+
+## Deterministic session review for a workflow
+
+Install the **local tarball** as a project dependency. In an ES module, supply a trusted adapter which returns the original UTF-8 bytes on success, rejects on nonzero exit and honors cancellation. This example invokes a known package entry directly, never a shell:
+
+```js
+import { reviewSessions } from 'clawtools/session-harness';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+const run = promisify(execFile);
+const result = await reviewSessions({
+  agent: 'main', model: 'lab/large',
+  read: async ({args, signal}) => (await run(process.execPath,
+    ['/path/to/openclaw.mjs', ...args],
+    {signal, encoding:'buffer', maxBuffer:8 * 1024 * 1024})).stdout
+});
+console.log(JSON.stringify(result));
+```
+
+The caller owns the trusted installation, environment, adapter and cancellation. The package only issues a fixed argument list to `read`, never opens the session database or invokes an LLM. It requests one agent without an activity filter and retries **only a truncated listing**, once with `--limit all`. It never combines snapshots. A second read that fails cannot pass on the first result. Default timeout: 30 s per read (`timeoutMs`: integer 1–120000); abort is cooperative, not an OS sandbox. Agent IDs are lowercase ASCII letters, digits, underscores or hyphens, starting with a letter or digit (1–64 characters). Each returned row must match the requested agent.
+
+`clawtools.session-review.v1` returns `action`, `reasons`, `reads` (0–2) and the latest sanitized `report` or null. Route on codes, not generated prose:
+
+| Action | Reason codes | Meaning |
+| --- | --- | --- |
+| `accept-list` | none | Complete nonempty listing; all displayed references match. Not an inference guarantee. |
+| `inspect-rows` | `model-difference` | Review the named row positions and override markers locally. Never reset implicitly. |
+| `hold` | `empty-list`, `omitted-rows`, `unknown-model` (possibly with `model-difference`) | Insufficient evidence. Preserve known differences, never call this a pass. |
+| `hold` | `invalid-request`, `wrong-scope`, `invalid-export`, `export-too-large`, `source-unavailable`, `read-timeout` | Review adapter/input. No old data or arbitrary exception text is returned. |
+
+This is a finite check, not a persistent scheduler. Call it on a configuration change or deployment verification event. No account, model subscription, or additional service is needed by the harness itself.
+
 ## Try it on a copy (Linux)
 
 From this checkout:
@@ -18,7 +65,7 @@ node src/cli.mjs apply --config "$work/config.json" --plan "$work/plan.json"
 node src/cli.mjs compare --config examples/openclaw.json --against "$work/config.json"
 ```
 
-Expected: the primary changes from `lab/small` to `lab/large`. A second application of the old plan fails with a conflict; create a new plan instead. Neither model is contacted. For a local installation without trusting a published package name: `npm pack --ignore-scripts`, then `npm install --global --ignore-scripts ./clawtools-0.4.0.tgz`.
+Expected: the primary changes from `lab/small` to `lab/large`. A second application of the old plan fails with a conflict; create a new plan instead. Neither model is contacted. For a local installation without trusting a published package name: `npm pack --ignore-scripts`, then `npm install --global --ignore-scripts ./clawtools-0.6.0.tgz`.
 
 ## For JSON5, includes, or a native deployment
 
@@ -56,6 +103,7 @@ The portable ID is `ocsel-v1:` followed by lowercase SHA-256 over UTF-8 `JSON.st
 
 | Command | Result | Writes |
 | --- | --- | --- |
+| `audit-sessions --model PROVIDER/MODEL [--check]` | Piped display-model comparison, override markers and missing coverage by row | None |
 | `inspect [--config FILE]` | Primary model, declared provider/model IDs, path and fingerprint | None |
 | `inspect-native --config FILE [--native-bin PATH]` | Native validation and selected defaults, including JSON5/includes | No config changes |
 | `inspect-native --config FILE --digest` | Portable default-selection ID only; no path or model names | None |
@@ -65,7 +113,7 @@ The portable ID is `ocsel-v1:` followed by lowercase SHA-256 over UTF-8 `JSON.st
 | `plan --config FILE --model PROVIDER/ID [--out NEW_FILE]` | From/to, path and fingerprint; fails on undeclared target or unrecognized policy | Optional new plan file; never overwrites an existing one |
 | `apply --config FILE --plan PLAN` | Revalidates the target and snapshot, then changes only the primary model | One explicitly named configuration, if different |
 
-Add `--json` for a `clawtools.v1` record. Success uses stdout; failure uses stderr. Exit `0` success, `1` failure, `2` usage, `3` conflict, `4` difference with `compare-native --check`. `clawtools help --json` describes the interface. Only `inspect` has a default config lookup: `OPENCLAW_CONFIG_PATH`, then `OPENCLAW_STATE_DIR/openclaw.json`, then the selected `OPENCLAW_PROFILE` under `OPENCLAW_HOME` or the normal home (default `~/.openclaw/openclaw.json`). If your setup uses a custom native launcher, use `openclaw config file` and pass the reported path explicitly.
+Add `--json` for a `clawtools.v1` record. Success uses stdout; failure uses stderr. Exit `0` success, `1` failure, `2` usage, `3` conflict, `4` difference with `--check`, `5` inconclusive session audit with `--check`. `clawtools help --json` describes the interface. Only `inspect` has a default config lookup: `OPENCLAW_CONFIG_PATH`, then `OPENCLAW_STATE_DIR/openclaw.json`, then the selected `OPENCLAW_PROFILE` under `OPENCLAW_HOME` or the normal home (default `~/.openclaw/openclaw.json`). If your setup uses a custom native launcher, use `openclaw config file` and pass the reported path explicitly.
 
 ## Where it fits
 
@@ -83,7 +131,7 @@ npm ci --offline --ignore-scripts
 npm run check
 ```
 
-A green GitHub Actions run also provides a `clawtools-npm-tarball` artifact with a tarball and SHA256SUMS. From its extracted directory, run `sha256sum -c SHA256SUMS` (or `shasum -a 256 -c SHA256SUMS` on macOS) and `npm install --global --ignore-scripts ./clawtools-0.4.0.tgz`. No npm registry publication is implied.
+A green GitHub Actions run also provides a `clawtools-npm-tarball` artifact with a tarball and SHA256SUMS. From its extracted directory, run `sha256sum -c SHA256SUMS` (or `shasum -a 256 -c SHA256SUMS` on macOS) and `npm install --global --ignore-scripts ./clawtools-0.6.0.tgz`. No npm registry publication is implied.
 
 The package smoke check builds the tarball, installs that tarball into a fresh consumer and runs its generated `clawtools` executable on synthetic data. Local unit/CLI tests use no accounts. A green build is not a provider connectivity test.
 

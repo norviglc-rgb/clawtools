@@ -1,6 +1,6 @@
 {
   "name": "clawtools",
-  "version": "0.4.0",
+  "version": "0.6.0",
   "type": "module",
   "description": "Inspect, compare and safely change local OpenClaw model configuration",
   "license": "MIT",
@@ -10,6 +10,10 @@
   },
   "bin": {
     "clawtools": "./src/cli.mjs"
+  },
+  "exports": {
+    "./session-harness": "./src/sessions.mjs",
+    "./*": "./*"
   },
   "engines": {
     "node": ">=20"
