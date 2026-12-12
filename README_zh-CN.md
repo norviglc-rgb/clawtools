@@ -4,6 +4,8 @@
 
 ## 已切换默认模型，旧会话还显示原来的模型吗？
 
+**ClawTools 只提示，切不切由使用这个会话的人自己决定。** 在对应的 OpenClaw 对话里查看 `/model status`。如果本来就想用当前模型，不用做任何事。如果确实要换，自己在 [OpenClaw 的模型选择器](https://docs.openclaw.ai/tools/slash-commands)里切换；使用命令时加 `-s` 限定当前会话。不会自动重置会话、修改全局设置或通知项目开发者。
+
 把 `main` 和 `lab/large` 换成要核对的 Agent 和目标模型。下面这条命令从 OpenClaw 获取会话列表，不读聊天正文，也不会重置会话。
 
 ```sh
@@ -40,6 +42,10 @@ console.log(JSON.stringify(result));
 - `accept-list`：该 Agent 的列表齐全且显示一致，结束这次核对。不能据此认定推理或计费正常。
 - `inspect-rows`：列出待核对的行，保留单独指定标记，不修改原会话。
 - `hold`：列表为空、覆盖不全、Agent 不符、源不可用或超时。按 `reasons` 定位，别把缺数据当通过。
+
+从 0.7 起，[官方会话列表](https://docs.openclaw.ai/cli/sessions)缺少 `modelProvider` 就判为未知，不再猜测。因为模型名本身也可以带斜杠，`a/b` 不能证明供应商是 `a`。
+
+命令行返回的 `result.handoff`（出错时为 `error.handoff`）和工作流返回的 `handoff` 只用于本地展示。值为 `null` 时无需操作；`review-selection` 提醒使用者自行决定；`verify-evidence` 提醒先核对来源，不要根据不完整的信息切换。提示中明确标注 `recipient: "end-user"`、`surface: "OpenClaw"` 和 `automaticChange: false`。不要执行提示文案，也不要把这些分支接到自动改配置或给开发者建工单的操作。
 
 如果第一页被截断，程序自动用 `--limit all` 重读**一次**，只采用第二次完整结果判定是否通过。读失败不重放旧结论，不无限重试。每次默认超时 30 秒，宿主必须响应取消信号。程序不从原始数据中拼接命令，也不需要把会话内容发给模型。完整接口见[英文说明](README.md#deterministic-session-review-for-a-workflow)。
 

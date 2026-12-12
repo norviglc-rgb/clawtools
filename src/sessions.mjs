@@ -45,16 +45,33 @@ async function readExport(input) {
 }
 
 function reportedModel({model,modelProvider,acpRuntime}) {
-  // ACP display labels may be synthetic. A native model ID can itself
-  // contain slashes; when supplied, the provider is a separate component.
+  // ACP display labels may be synthetic.
   if(acpRuntime===true || modelProvider==='acpx' || typeof model!=='string') return null;
-  if(modelProvider!=null && !validPart(modelProvider)) return null;
-  const ref=modelProvider==null?model:modelProvider+'/'+model;
+  // The upstream session contract allows slashes *inside* a model ID.
+  // A slash alone provides no evidence about the provider.
+  // https://docs.openclaw.ai/cli/sessions
+  if(!validPart(modelProvider)) return null;
+  const ref=modelProvider+'/'+model;
   return validReference(ref) && !ref.startsWith('acpx/') ? ref : null;
 }
 
 export async function auditSessions(input,expected) {
   return summarize(await readExport(input),expected);
+}
+
+// Only end-user guidance, never a command or a request to a project maintainer.
+// https://docs.openclaw.ai/tools/slash-commands
+export function sessionHandoff(verdict) {
+  if(verdict==='match') return null;
+  const different=verdict==='different';
+  return {
+    recipient:'end-user', surface:'OpenClaw', automaticChange:false,
+    decision:different?'review-selection':'verify-evidence',
+    message:different
+      ? 'In the affected OpenClaw chat, check /model status. Keep an intentional choice or select a different model there for this session only.'
+      : 'The list is inconclusive. Check the source and scope first. You can inspect /model status in the relevant OpenClaw chat. Do not switch based on this report.',
+    documentation:different?'https://docs.openclaw.ai/tools/slash-commands':'https://docs.openclaw.ai/cli/sessions',
+  };
 }
 
 function summarize({sessions,count,totalCount,activeMinutes},expected) {
@@ -69,7 +86,7 @@ function summarize({sessions,count,totalCount,activeMinutes},expected) {
   const different=differentRows.length;
   const unknown=unknownRows.length;
   const verdict=!count||omitted||unknown?'inconclusive':different?'different':'match';
-  return {coverage:'session-list-only',verdict,activeMinutes,count,totalCount,omitted,
+  return {coverage:'session-list-only',verdict,handoff:sessionHandoff(verdict),activeMinutes,count,totalCount,omitted,
     matching:count-different-unknown,different,unknown,differentRows,unknownRows,overrideRows};
 }
 
@@ -84,10 +101,10 @@ export function sessionSummary(r) {
   if(r.different) lines.push('Different rows: '+rows(r.differentRows));
   if(r.unknown) lines.push('Unknown rows: '+rows(r.unknownRows));
   if(r.overrideRows.length) lines.push('Override markers: '+rows(r.overrideRows));
-  if(r.different) lines.push('New chats remembering a previous pick? Review gateway.controlUi.newSessionModelDefaults (last-used vs configured).');
   if(r.omitted) lines.push(r.omitted+' rows omitted. Export again with --limit all.');
   if(!r.count) lines.push('No rows. Check the selected agent and activity window.');
-  lines.push('This list is not proof of model execution or billing. Check /model status in the relevant chat.');
+  if(r.handoff) lines.push(r.handoff.message);
+  lines.push('No sessions or settings changed. This list is not proof of model execution or billing.');
   return lines.join('\n')+'\n';
 }
 
@@ -120,6 +137,7 @@ export async function reviewSessions(options) {
   let reads=0;
   const finish=(action,reasons,report=null)=>({
     schema:'clawtools.session-review.v1',action,reasons,reads,report,
+    handoff:report ? report.handoff : sessionHandoff('inconclusive'),
   });
   const hold=reason=>finish('hold',[reason]);
   if(!record(options)) return hold('invalid-request');

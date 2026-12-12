@@ -4,12 +4,12 @@ import { open, lstat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { compareNativeConfigs, inspectNativeConfig, selectionDigest, NativeError } from './native.mjs';
-import { auditSessions, SessionError, sessionSummary } from './sessions.mjs';
+import { auditSessions, SessionError, sessionHandoff, sessionSummary } from './sessions.mjs';
 import { validReference, applyPrimaryModel, inspectConfig, planPrimaryModel, ConfigError } from './config.mjs';
 
 const spec = {
   schema: 'clawtools.v1',
-  version: '0.6.0',
+  version: '0.7.0',
   commands: {
     'audit-sessions': 'Compare the reported models in piped openclaw sessions --json against --model PROVIDER/MODEL. --check exits 4 on differences or 5 for incomplete evidence.',
     'compare-native': 'Compare native primary and ordered fallbacks with --against FILE or --against-digest ID. With --check, differences exit 4.',
@@ -25,7 +25,7 @@ const spec = {
   inspectSelection: ['--config', 'OPENCLAW_CONFIG_PATH', 'OPENCLAW_STATE_DIR/openclaw.json', 'OPENCLAW_HOME or OS home with OPENCLAW_PROFILE'],
   json: 'One JSON record on stdout for success, drift or inconclusive checks; on stderr for failure. No logs on success.'
 };
-const help = `ClawTools 0.6 · local OpenClaw model configuration
+const help = `ClawTools 0.7 · local OpenClaw model configuration
 
   openclaw sessions --agent main --limit all --json |
     clawtools audit-sessions --model PROVIDER/MODEL [--check] [--json]
@@ -49,6 +49,8 @@ prints the selection ID without names or paths. --check exits 4 on a
 difference (normal report on stdout); errors still go to stderr.
 Session audit uses stdin only. With --check, an empty or partial listing
 or unknown model exits 5, taking precedence over 4. Not a billing check.
+Only the end user decides whether to switch in OpenClaw. This check
+does not change sessions or settings.
 Plans describe one change without copying config values or calling a model.
 Actual offline changes require a supported private Linux configuration file.
 Use native OpenClaw on other platforms, for JSON5/includes, and for full
@@ -217,5 +219,8 @@ try {
   const known=err instanceof CliError || err instanceof ConfigError || err instanceof NativeError || err instanceof SessionError;
   const code=known?err.code:'INTERNAL'; const msg=known?err.message:'Operation failed. No diagnostic file contents are emitted.';
   process.exitCode=err instanceof CliError?err.exit:((/CONFLICT|CHANGED|STALE|LOCK/.test(code))?3:1);
-  process.stderr.write(raw.includes('--json')?format({schema:spec.schema,error:{code,message:msg}}):code+': '+msg+'\n');
+  const error={code,message:msg};
+  if(raw[0]==='audit-sessions') error.handoff=sessionHandoff('inconclusive');
+  process.stderr.write(raw.includes('--json')?format({schema:spec.schema,error}):
+    code+': '+msg+'\n'+(error.handoff?error.handoff.message+'\n':''));
 }

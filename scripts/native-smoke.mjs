@@ -206,6 +206,9 @@ try {
     assert.equal(audit.stderr,'');
     assert.doesNotMatch(audit.stdout,/synthetic|agent:main|lab|openclaw-agent/);
     const r=JSON.parse(audit.stdout).result;
+    assert.equal(r.handoff.recipient,'end-user');
+    assert.equal(r.handoff.surface,'OpenClaw');
+    assert.equal(r.handoff.automaticChange,false);
     assert.equal(r.matching,2);assert.equal(r.different,2);assert.equal(r.unknown,0);
     const rows=JSON.parse(list.stdout).sessions;
     assert.deepEqual(r.overrideRows.map(n=>rows[n-1].sessionId),['synthetic-2']);
