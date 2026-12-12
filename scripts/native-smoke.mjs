@@ -75,6 +75,8 @@ const arrayMerged = fixture('array-includes.json',`{agents:{$include:['./agents.
 fixture('nested-agents.json5',`{defaults:{$include:'./nested-defaults.json5'}}`);
 fixture('nested-defaults.json5',`{model:'lab/one',modelPolicy:{allow:['lab/*']}}`);
 const shorthand = fixture('nested-includes.json',`{agents:{$include:'./nested-agents.json5'},models:{$include:'./models.json5'}}`);
+const reversed = fixture('reversed.json5',`{agents:{defaults:{model:{primary:'lab/two',fallbacks:['lab/one','lab/two']}}},models:{$include:'./models.json5'}}`);
+const forward = fixture('forward.json5',`{agents:{defaults:{model:{primary:'lab/two',fallbacks:['lab/two','lab/one']}}},models:{$include:'./models.json5'}}`);
 const minimal = fixture('minimal.json',`{agents:{defaults:{}}}`);
 const invalidSchema = fixture('invalid.json',`{gateway:{port:'${marker}_INVALID_PORT'}}`);
 const invalidSyntax = fixture('malformed.json',`{agents:{defaults:{model:'${marker}_UNTERMINATED}}}`);
@@ -120,6 +122,19 @@ function invoke(config, expectedExit, entry=nativeBin) {
   const parsed=JSON.parse(proc.stderr);assert.equal(parsed.schema,'clawtools.v1');assert.equal(typeof parsed.error?.code,'string');
   return parsed.error;
 }
+function runComparison(args, expectedExit=0) {
+  const proc=spawnSync(process.execPath,[cli,...args,'--native-bin',nativeBin,'--json'],{
+    cwd:home,env:childEnv,encoding:'utf8',timeout:150000,maxBuffer:1024*1024,
+  });
+  assert.ifError(proc.error);
+  assert.equal(proc.status,expectedExit,'unexpected drift command exit status');
+  assert.equal(proc.stderr,'');
+  assert.ok(!proc.stdout.includes(marker) && !proc.stdout.includes('json5') && !proc.stdout.includes('included.json'));
+  const parsed=JSON.parse(proc.stdout);
+  assert.equal(parsed.schema,'clawtools.v1');
+  assert.equal(parsed.command,args[0]);
+  return parsed.result;
+}
 function selection(f,primary,fallbacks,refs,providerIds) {
   const result=invoke(f,0);
   assert.equal(path.normalize(result.path),path.normalize(f));
@@ -143,6 +158,26 @@ try {
   });
   check('missing configuration fails without creating any file',()=>{invoke(absentConfig,1);assert.equal(fs.existsSync(absentConfig),false);});
   check('missing native entry does not fall back to a PATH executable',()=>{assert.equal(invoke(merged,1,path.join(temporary,`${marker}_ABSENT.mjs`)).code,'NATIVE_NOT_FOUND');});
+  check('different include layouts resolve to the same native defaults',()=>{
+    const result=runComparison(['compare-native','--config',merged,'--against',arrayMerged,'--check']);
+    assert.equal(result.equal,true);
+    assert.equal(result.fromDigest,result.toDigest);
+  });
+  check('fallback order alone is detectable by an automation',()=>{
+    const result=runComparison(['compare-native','--config',forward,'--against',reversed,'--check'],4);
+    assert.equal(result.primary.changed,false);
+    assert.equal(result.fallbacks.changed,true);
+    assert.deepEqual(result.fallbacks.from,['lab/two','lab/one']);
+    assert.deepEqual(result.fallbacks.to,['lab/one','lab/two']);
+  });
+  check('portable selection digest detects drift with no model IDs or paths exposed',()=>{
+    const {digest}=runComparison(['inspect-native','--config',merged,'--digest']);
+    assert.match(digest,/^ocsel-v1:[a-f0-9]{64}$/);
+    const result=runComparison(['compare-native','--config',shorthand,'--against-digest',digest,'--check'],4);
+    assert.deepEqual(Object.keys(result).sort(),['digest','equal','expectedDigest']);
+    assert.equal(result.equal,false);
+    assert.equal(result.expectedDigest,digest);
+  });
   check('all synthetic home and source content hashes and modes unchanged',()=>{assert.deepEqual(snapshot(home),before);assert.equal(fs.existsSync(includedAgents),true);});
   console.log(`Native acceptance: ${pass} passed, ${fail} failed.`);
   process.exitCode=fail?1:0;

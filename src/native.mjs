@@ -435,3 +435,38 @@ export async function inspectNativeConfig(filePath, options = {}) {
   if (failure) throw failure;
   return result;
 }
+
+// A domain-separated, path-independent identifier for *authored selections*.
+// Preserve ordering, duplicates, aliases and the distinction between a model
+// and an unset primary. Deliberately never hash credentials or config bytes.
+export function selectionDigest({ primary, fallbacks }) {
+  const bytes = JSON.stringify(['clawtools.selection.v1', primary, fallbacks]);
+  return 'ocsel-v1:' + createHash('sha256').update(bytes, 'utf8').digest('hex');
+}
+
+/** Compare resolved profile defaults, not their inventories or provider health. */
+export async function compareNativeConfigs(fromFile, toFile, options = {}) {
+  const files = [selectedConfig(fromFile), selectedConfig(toFile)];
+  // Both root files must span the complete pair of upstream reads. In
+  // particular a change to A while B is being read must not pass unnoticed.
+  // OpenClaw does not give us a transaction over included files.
+  const before = await Promise.all(files.map(sourceFingerprint));
+  const from = await inspectNativeConfig(files[0], options);
+  const to = await inspectNativeConfig(files[1], options);
+  const after = await Promise.all(files.map(sourceFingerprint))
+    .catch(() => fail('NATIVE_CONFIG_CHANGED'));
+  if (after.some((value, i) => value !== before[i])) fail('NATIVE_CONFIG_CHANGED');
+  if (from.nativeVersion !== to.nativeVersion) fail('NATIVE_PROTOCOL');
+  const primary = { from: from.primary, to: to.primary, changed: from.primary !== to.primary };
+  const fallbacks = {
+    from: from.fallbacks, to: to.fallbacks,
+    changed: from.fallbacks.length !== to.fallbacks.length ||
+      from.fallbacks.some((id, i) => id !== to.fallbacks[i]),
+  };
+  return {
+    equal: !primary.changed && !fallbacks.changed, primary, fallbacks,
+    fromDigest: selectionDigest(from), toDigest: selectionDigest(to),
+    nativeVersion: from.nativeVersion,
+    coverage: 'declared-selection-only', providerConnectivity: 'not-tested',
+  };
+}

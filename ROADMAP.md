@@ -15,10 +15,11 @@ The legacy TypeScript/TUI prototype is retained for reference. The npm tarball s
 
 A source commit is not evidence of a passing test. Each milestone will link to reproducible commands and distinguish local checks from platforms that only CI has exercised.
 
+## Native profiles
+
+- 0.3: Read-only validation and projection of JSON5 and included profiles via an installed OpenClaw. See the [compatibility record](guide/native-compatibility.md).
+- 0.4: Compare the authored primary and ordered fallbacks after native resolution. Check two machines using a portable selection digest without sharing source files. Run `node --test test/compare-native.test.mjs` and, with the native CLI configured, `npm run smoke:native` to reproduce the checks.
+
 ## Next product questions
 
-1. Native-compatible read-only inspection of JSON5 and included files without ever leaking raw provider settings.
-2. A native OpenClaw validation adapter that separates declared, allowed and actually available models.
-3. Read-only profile comparison and a reusable interchange format, with independently reproducible tests first.
-
-These are prospective features, not implemented capabilities or release promises.
+How can users distinguish explicitly declared models, effective policy and actual provider availability? These are separate questions. Neither an inventory nor a matching selection digest is evidence that a runtime can invoke a provider.
