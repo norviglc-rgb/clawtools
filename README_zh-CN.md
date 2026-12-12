@@ -17,6 +17,32 @@ openclaw sessions --agent main --limit all --json | clawtools audit-sessions --m
 - 需要自动化时加 `--check --json`。0 表示本次导出范围内全部相同；4 表示有差异；5 表示列表为空、被截断或有无法判断的行，即使已发现差异也返回 5。三种结果从标准输出读取，错误仍走标准错误。若只关注近期会话，可在上游加 `--active 120`，结论也仅针对这两小时。
 - 这是**列表核对**，不是账单或实际执行证明。渠道映射或路由回退可能使实际模型不同。不要把未验证的账单节省额作为结论。输入上限 8 MiB，须为 UTF-8 且包含完整分页字段；详见[选型依据和验证方法](ROADMAP.md#why-check-session-lists)。
 
+## 给工作流调用，不必每次请模型读日志
+
+本地安装包除了命令行，还提供 `clawtools/session-harness`。宿主只负责调用可信的原版 OpenClaw，检查逻辑不依赖任何大模型。示例中将绝对路径和预期模型替换成自己的：
+
+```js
+import { reviewSessions } from 'clawtools/session-harness';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+const run = promisify(execFile);
+const result = await reviewSessions({
+  agent: 'main', model: 'lab/large',
+  read: async ({args, signal}) => (await run(process.execPath,
+    ['/path/to/openclaw.mjs', ...args],
+    {signal, encoding:'buffer', maxBuffer:8 * 1024 * 1024})).stdout
+});
+console.log(JSON.stringify(result));
+```
+
+工作流按 `action` 分支，不解析自然语言：
+
+- `accept-list`：该 Agent 的列表齐全且显示一致，结束这次核对。不能据此认定推理或计费正常。
+- `inspect-rows`：列出待核对的行，保留单独指定标记，不修改原会话。
+- `hold`：列表为空、覆盖不全、Agent 不符、源不可用或超时。按 `reasons` 定位，别把缺数据当通过。
+
+如果第一页被截断，程序自动用 `--limit all` 重读**一次**，只采用第二次完整结果判定是否通过。读失败不重放旧结论，不无限重试。每次默认超时 30 秒，宿主必须响应取消信号。程序不从原始数据中拼接命令，也不需要把会话内容发给模型。完整接口见[英文说明](README.md#deterministic-session-review-for-a-workflow)。
+
 ## 已安装 OpenClaw？直接读 JSON5 和包含文件
 
 ```sh

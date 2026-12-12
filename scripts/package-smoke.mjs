@@ -32,6 +32,14 @@ try{
     execFileSync(bin,['audit-sessions','--model','lab/small','--json'],{input,encoding:'utf8'});
   assert.deepEqual(JSON.parse(audit).result.differentRows,[2]);
   assert.doesNotMatch(audit,/PRIVATE_KEY_MARKER|lab\//);
+  const script=`import {reviewSessions} from 'clawtools/session-harness';
+    const read=async({args})=>JSON.stringify({count:1,totalCount:args.includes('all')?1:2,
+      activeMinutes:null,hasMore:!args.includes('all'),sessions:[{agentId:'main',model:'lab/b'}]});
+    console.log(JSON.stringify(await reviewSessions({agent:'main',model:'lab/a',read})));`;
+  const sdk=JSON.parse(execFileSync(process.execPath,['--input-type=module','-e',script],{cwd:consumer,encoding:'utf8'}));
+  assert.equal(sdk.reads,2);assert.equal(sdk.action,'inspect-rows');
+  assert.deepEqual(sdk.report.differentRows,[1]);
+  console.log('PASS: installed session harness → truncated page → full export → inspect');
   console.log('PASS: installed shim → piped session-list comparison');
   console.log('PASS: offline npm pack → install → real CLI shim → inspect synthetic inventory');
 } finally {rmSync(temp,{recursive:true,force:true});}

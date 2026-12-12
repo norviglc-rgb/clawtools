@@ -188,6 +188,14 @@ try {
     const run=(args,input)=>spawnSync(process.execPath,args,{cwd:dir,env,input,encoding:'utf8',timeout:90000});
     const seed=run([fileURLToPath(new URL('./seed-sessions.mjs',import.meta.url))]);
     assert.ifError(seed.error);
+    // Only this disposable, synthetic SDK invocation has diagnostic output.
+    // Restrict it to the exception class/code and first error line, never
+    // a minified source line, full environment, config, or nested error dump.
+    if(seed.status!==0) {
+      const error=seed.stderr.split(/\r?\n/).find(s=>/^[A-Za-z]*Error(?: \[\w+\])?:/.test(s));
+      const frame=seed.stderr.split(/\r?\n/).find(s=>/^ +at /.test(s));
+      console.log('SDK seed failure:',(error??'no diagnostic').slice(0,240),(frame??'').slice(0,170));
+    }
     assert.equal(seed.status,0,'failed to seed the upstream synthetic session store');
     const list=run([nativeBin,'sessions','--agent','main','--limit','all','--json']);
     assert.ifError(list.error);

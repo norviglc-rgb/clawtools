@@ -51,3 +51,7 @@ We screened the newest upstream GitHub issues by four title queries: `repo:openc
 0.5 delivers a testable CLI, not proof of demand. Compare manual review against the CLI on 20+ deliberately mixed sessions; measure time to locate discrepancies, incorrect flags and missed rows. In independent operator trials, look for fewer missed discrepancies and repeat use after a second switch. If operators instead need invoice-grade attribution, assess consented per-turn usage provenance separately; do not infer it from this report. If the native tool provides equivalent batch checking, prefer integration over maintaining a duplicate. No telemetry is collected.
 
 Reproduce the functional test: `node --test test/audit-sessions.test.mjs`, `npm run check`, then `npm run smoke:native` with the pinned local CLI. The latter seeds four **synthetic** rows via the OpenClaw SDK in an isolated temporary store. Two display the expected model, two differ and one has an override. One matching row has no stored model, illustrating why a match cannot certify actual use.
+
+### Bounded workflow integration
+
+0.6 exposes this check as a deterministic session-review harness. The execution adapter owns the CLI and an abort signal. A partial first page triggers one complete read; missing evidence, wrong scope, or source failure never become a pass. The three result actions need no model to interpret them. No automatic reset, policy change or billing conclusion follows. Run `node --test test/session-harness.test.mjs` for the state transitions.

@@ -20,6 +20,37 @@ For automation add `--check --json`. Read stdout for all three verdicts: **0** a
 - Requires an [OpenClaw CLI export](https://docs.openclaw.ai/cli/sessions) with `count`, `totalCount`, `hasMore`, `activeMinutes`, and `sessions`. Piped strict UTF-8 JSON, 8 MiB, depth 128, 250,000 syntax nodes, no duplicate keys or includes. Narrow by agent or activity if needed. Model references are case-sensitive: either separate `modelProvider` and `model` (nested model IDs allowed), or a full `provider/model` in `model` alone. No alias resolution. Missing or unsupported IDs and synthetic ACP labels are unknown.
 - A listing can display a configured default even when no turn ran. Session-specific settings, fallback and channel routing can be intentional. See [the evidence and limitations](ROADMAP.md#why-check-session-lists).
 
+## Deterministic session review for a workflow
+
+Install the **local tarball** as a project dependency. In an ES module, supply a trusted adapter which returns the original UTF-8 bytes on success, rejects on nonzero exit and honors cancellation. This example invokes a known package entry directly, never a shell:
+
+```js
+import { reviewSessions } from 'clawtools/session-harness';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+const run = promisify(execFile);
+const result = await reviewSessions({
+  agent: 'main', model: 'lab/large',
+  read: async ({args, signal}) => (await run(process.execPath,
+    ['/path/to/openclaw.mjs', ...args],
+    {signal, encoding:'buffer', maxBuffer:8 * 1024 * 1024})).stdout
+});
+console.log(JSON.stringify(result));
+```
+
+The caller owns the trusted installation, environment, adapter and cancellation. The package only issues a fixed argument list to `read`, never opens the session database or invokes an LLM. It requests one agent without an activity filter and retries **only a truncated listing**, once with `--limit all`. It never combines snapshots. A second read that fails cannot pass on the first result. Default timeout: 30 s per read (`timeoutMs`: integer 1–120000); abort is cooperative, not an OS sandbox. Agent IDs are lowercase ASCII letters, digits, underscores or hyphens, starting with a letter or digit (1–64 characters). Each returned row must match the requested agent.
+
+`clawtools.session-review.v1` returns `action`, `reasons`, `reads` (0–2) and the latest sanitized `report` or null. Route on codes, not generated prose:
+
+| Action | Reason codes | Meaning |
+| --- | --- | --- |
+| `accept-list` | none | Complete nonempty listing; all displayed references match. Not an inference guarantee. |
+| `inspect-rows` | `model-difference` | Review the named row positions and override markers locally. Never reset implicitly. |
+| `hold` | `empty-list`, `omitted-rows`, `unknown-model` (possibly with `model-difference`) | Insufficient evidence. Preserve known differences, never call this a pass. |
+| `hold` | `invalid-request`, `wrong-scope`, `invalid-export`, `export-too-large`, `source-unavailable`, `read-timeout` | Review adapter/input. No old data or arbitrary exception text is returned. |
+
+This is a finite check, not a persistent scheduler. Call it on a configuration change or deployment verification event. No account, model subscription, or additional service is needed by the harness itself.
+
 ## Try it on a copy (Linux)
 
 From this checkout:
@@ -34,7 +65,7 @@ node src/cli.mjs apply --config "$work/config.json" --plan "$work/plan.json"
 node src/cli.mjs compare --config examples/openclaw.json --against "$work/config.json"
 ```
 
-Expected: the primary changes from `lab/small` to `lab/large`. A second application of the old plan fails with a conflict; create a new plan instead. Neither model is contacted. For a local installation without trusting a published package name: `npm pack --ignore-scripts`, then `npm install --global --ignore-scripts ./clawtools-0.5.0.tgz`.
+Expected: the primary changes from `lab/small` to `lab/large`. A second application of the old plan fails with a conflict; create a new plan instead. Neither model is contacted. For a local installation without trusting a published package name: `npm pack --ignore-scripts`, then `npm install --global --ignore-scripts ./clawtools-0.6.0.tgz`.
 
 ## For JSON5, includes, or a native deployment
 
@@ -100,7 +131,7 @@ npm ci --offline --ignore-scripts
 npm run check
 ```
 
-A green GitHub Actions run also provides a `clawtools-npm-tarball` artifact with a tarball and SHA256SUMS. From its extracted directory, run `sha256sum -c SHA256SUMS` (or `shasum -a 256 -c SHA256SUMS` on macOS) and `npm install --global --ignore-scripts ./clawtools-0.5.0.tgz`. No npm registry publication is implied.
+A green GitHub Actions run also provides a `clawtools-npm-tarball` artifact with a tarball and SHA256SUMS. From its extracted directory, run `sha256sum -c SHA256SUMS` (or `shasum -a 256 -c SHA256SUMS` on macOS) and `npm install --global --ignore-scripts ./clawtools-0.6.0.tgz`. No npm registry publication is implied.
 
 The package smoke check builds the tarball, installs that tarball into a fresh consumer and runs its generated `clawtools` executable on synthetic data. Local unit/CLI tests use no accounts. A green build is not a provider connectivity test.
 

@@ -9,7 +9,7 @@ import { validReference, applyPrimaryModel, inspectConfig, planPrimaryModel, Con
 
 const spec = {
   schema: 'clawtools.v1',
-  version: '0.5.0',
+  version: '0.6.0',
   commands: {
     'audit-sessions': 'Compare the reported models in piped openclaw sessions --json against --model PROVIDER/MODEL. --check exits 4 on differences or 5 for incomplete evidence.',
     'compare-native': 'Compare native primary and ordered fallbacks with --against FILE or --against-digest ID. With --check, differences exit 4.',
@@ -25,7 +25,7 @@ const spec = {
   inspectSelection: ['--config', 'OPENCLAW_CONFIG_PATH', 'OPENCLAW_STATE_DIR/openclaw.json', 'OPENCLAW_HOME or OS home with OPENCLAW_PROFILE'],
   json: 'One JSON record on stdout for success, drift or inconclusive checks; on stderr for failure. No logs on success.'
 };
-const help = `ClawTools 0.5 · local OpenClaw model configuration
+const help = `ClawTools 0.6 · local OpenClaw model configuration
 
   openclaw sessions --agent main --limit all --json |
     clawtools audit-sessions --model PROVIDER/MODEL [--check] [--json]

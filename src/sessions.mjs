@@ -54,7 +54,10 @@ function reportedModel({model,modelProvider,acpRuntime}) {
 }
 
 export async function auditSessions(input,expected) {
-  const {sessions,count,totalCount,activeMinutes}=await readExport(input);
+  return summarize(await readExport(input),expected);
+}
+
+function summarize({sessions,count,totalCount,activeMinutes},expected) {
   const differentRows=[],unknownRows=[],overrideRows=[];
   sessions.forEach((row,i)=>{
     const actual=reportedModel(row);
@@ -86,4 +89,72 @@ export function sessionSummary(r) {
   if(!r.count) lines.push('No rows. Check the selected agent and activity window.');
   lines.push('This list is not proof of model execution or billing. Check /model status in the relevant chat.');
   return lines.join('\n')+'\n';
+}
+
+// One read, plus at most one full re-read if the upstream page was truncated.
+// The adapter owns its trusted CLI and credentials. It never receives model IDs,
+// config values, session keys or commands assembled from the upstream report.
+const timeout=Symbol('timeout');
+async function boundedRead(read,agent,all,timeoutMs) {
+  const args=Object.freeze(['sessions','--agent',agent,'--json',...all?['--limit','all']:[]]);
+  const controller=new AbortController();
+  let timer;
+  try {
+    return await Promise.race([
+      new Promise((_,reject)=>{
+        timer=setTimeout(()=>{reject(timeout);controller.abort();},timeoutMs);
+      }),
+      Promise.resolve().then(()=>read({args,signal:controller.signal})),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Host-integrated finite review, not a persistent scheduler or an LLM call.
+ * read({args,signal}) must return stdout bytes or text on success and reject
+ * on nonzero status. A timed-out adapter must honor the abort signal itself.
+ */
+export async function reviewSessions(options) {
+  let reads=0;
+  const finish=(action,reasons,report=null)=>({
+    schema:'clawtools.session-review.v1',action,reasons,reads,report,
+  });
+  const hold=reason=>finish('hold',[reason]);
+  if(!record(options)) return hold('invalid-request');
+  const {agent,model,read,timeoutMs=30_000}=options;
+  if(typeof agent!=='string' || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(agent) ||
+     !validReference(model) || typeof read!=='function' ||
+     !Number.isInteger(timeoutMs) || timeoutMs<1 || timeoutMs>120_000) return hold('invalid-request');
+  for(const all of [false,true]){
+    let raw;
+    reads++;
+    try {
+      raw=await boundedRead(read,agent,all,timeoutMs);
+    } catch(error) {
+      return hold(error===timeout?'read-timeout':'source-unavailable');
+    }
+    if(typeof raw!=='string' && !Buffer.isBuffer(raw)) return hold('invalid-export');
+    if(Buffer.byteLength(raw)>limit) return hold('export-too-large');
+    let data;
+    try {
+      data=await readExport([Buffer.from(raw)]);
+    } catch(error) {
+      return hold(error.code==='SESSIONS_LIMIT'?'export-too-large':'invalid-export');
+    }
+    // Reject a filtered or wrong-agent report even when all its rows match.
+    if(data.activeMinutes!==null || data.allAgents===true ||
+       data.sessions.some(row=>row.agentId!==agent)) return hold('wrong-scope');
+    if(data.hasMore && !all) continue;
+    const report=summarize(data,model);
+    const reasons=[];
+    if(!report.count) reasons.push('empty-list');
+    if(report.omitted) reasons.push('omitted-rows');
+    if(report.unknown) reasons.push('unknown-model');
+    if(report.different) reasons.push('model-difference');
+    const action=report.verdict==='match'?'accept-list':
+      report.verdict==='different'?'inspect-rows':'hold';
+    return finish(action,reasons,report);
+  }
 }
