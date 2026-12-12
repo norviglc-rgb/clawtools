@@ -15,7 +15,7 @@ function npm(args,cwd){
 try{
   const [built]=JSON.parse(npm(['pack','--json','--offline','--ignore-scripts','--pack-destination',temp],root));
   assert.equal(built.name,'clawtools');
-  for(const {path:p} of built.files) assert.match(p,/^(?:package\.json|LICENSE|README(?:_zh-CN)?\.md|ROADMAP\.md|SECURITY\.md|guide\/native-compatibility\.md|src\/(cli|config|native)\.mjs|examples\/openclaw\.json)$/);
+  for(const {path:p} of built.files) assert.match(p,/^(?:package\.json|LICENSE|README(?:_zh-CN)?\.md|ROADMAP\.md|SECURITY\.md|guide\/native-compatibility\.md|src\/(cli|config|native|sessions)\.mjs|examples\/openclaw\.json)$/);
   const consumer=path.join(temp,'consumer');mkdirSync(consumer);
   npm(['install','--offline','--ignore-scripts','--no-audit','--no-fund','--no-package-lock','--prefix',consumer,path.join(temp,built.filename)],temp);
   const pkg=JSON.parse(readFileSync(path.join(consumer,'node_modules','clawtools','package.json')));
@@ -24,5 +24,14 @@ try{
   const sample=path.join(consumer,'node_modules','clawtools','examples','openclaw.json');
   const output=process.platform==='win32' ? execFileSync('cmd.exe',['/d','/s','/c','""'+bin+'.cmd" inspect --config "'+sample+'" --json"'],{encoding:'utf8',windowsVerbatimArguments:true}) : execFileSync(bin,['inspect','--config',sample,'--json'],{encoding:'utf8'});
   const report=JSON.parse(output);assert.equal(report.schema,'clawtools.v1');assert.equal(report.result.primary,'lab/small');
+  const input=JSON.stringify({count:2,totalCount:2,activeMinutes:null,hasMore:false,sessions:[
+    {modelProvider:'lab',model:'small'}, {model:'lab/large',key:'PRIVATE_KEY_MARKER'}
+  ]});
+  const audit=process.platform==='win32' ?
+    execFileSync('cmd.exe',['/d','/s','/c','""'+bin+'.cmd" audit-sessions --model lab/small --json"'],{input,encoding:'utf8',windowsVerbatimArguments:true}) :
+    execFileSync(bin,['audit-sessions','--model','lab/small','--json'],{input,encoding:'utf8'});
+  assert.deepEqual(JSON.parse(audit).result.differentRows,[2]);
+  assert.doesNotMatch(audit,/PRIVATE_KEY_MARKER|lab\//);
+  console.log('PASS: installed shim → piped session-list comparison');
   console.log('PASS: offline npm pack → install → real CLI shim → inspect synthetic inventory');
 } finally {rmSync(temp,{recursive:true,force:true});}

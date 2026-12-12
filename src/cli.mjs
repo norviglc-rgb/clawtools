@@ -4,12 +4,14 @@ import { open, lstat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { compareNativeConfigs, inspectNativeConfig, selectionDigest, NativeError } from './native.mjs';
-import { applyPrimaryModel, inspectConfig, planPrimaryModel, ConfigError } from './config.mjs';
+import { auditSessions, SessionError, sessionSummary } from './sessions.mjs';
+import { validReference, applyPrimaryModel, inspectConfig, planPrimaryModel, ConfigError } from './config.mjs';
 
 const spec = {
   schema: 'clawtools.v1',
-  version: '0.4.0',
+  version: '0.5.0',
   commands: {
+    'audit-sessions': 'Compare the reported models in piped openclaw sessions --json against --model PROVIDER/MODEL. --check exits 4 on differences or 5 for incomplete evidence.',
     'compare-native': 'Compare native primary and ordered fallbacks with --against FILE or --against-digest ID. With --check, differences exit 4.',
     'inspect-native': 'Use --digest for a path-free selection ID. Ask an installed OpenClaw CLI to parse the selected profile and validate the source; no model availability probe.',
     inspect: 'Inventory model IDs declared in a local OpenClaw config; never contacts providers.',
@@ -19,12 +21,14 @@ const spec = {
     help: 'Show usage or, with --json, the machine contract.',
     version: 'Show version.'
   },
-  exits: {success: 0, usage: 2, failure: 1, conflict: 3, drift: 4},
+  exits: {success: 0, usage: 2, failure: 1, conflict: 3, drift: 4, inconclusive: 5},
   inspectSelection: ['--config', 'OPENCLAW_CONFIG_PATH', 'OPENCLAW_STATE_DIR/openclaw.json', 'OPENCLAW_HOME or OS home with OPENCLAW_PROFILE'],
-  json: 'One JSON record on stdout for success or drift; on stderr for failure. No logs on success.'
+  json: 'One JSON record on stdout for success, drift or inconclusive checks; on stderr for failure. No logs on success.'
 };
-const help = `ClawTools 0.4 · local OpenClaw model configuration
+const help = `ClawTools 0.5 · local OpenClaw model configuration
 
+  openclaw sessions --agent main --limit all --json |
+    clawtools audit-sessions --model PROVIDER/MODEL [--check] [--json]
   clawtools inspect [--config FILE] [--json]
   clawtools inspect-native --config FILE [--native-bin OPENCLAW] [--digest] [--json]
   clawtools compare-native --config FILE (--against FILE | --against-digest ID)
@@ -36,13 +40,15 @@ const help = `ClawTools 0.4 · local OpenClaw model configuration
 
 Inspect selection: --config, then OPENCLAW_CONFIG_PATH, then
 OPENCLAW_STATE_DIR/openclaw.json, then the default or OPENCLAW_PROFILE
-directory under OPENCLAW_HOME (or OS home). Other commands require explicit
+directory under OPENCLAW_HOME (or OS home). Other config commands require explicit
 paths. For a service, legacy layout, or runtime-only selector, pass the path
 reported by native OpenClaw's config file command explicitly.
 The inventory describes local declarations, not working API credentials.
 Native comparison checks default model and fallback order only. --digest
 prints the selection ID without names or paths. --check exits 4 on a
 difference (normal report on stdout); errors still go to stderr.
+Session audit uses stdin only. With --check, an empty or partial listing
+or unknown model exits 5, taking precedence over 4. Not a billing check.
 Plans describe one change without copying config values or calling a model.
 Actual offline changes require a supported private Linux configuration file.
 Use native OpenClaw on other platforms, for JSON5/includes, and for full
@@ -53,6 +59,7 @@ class CliError extends Error {
 }
 const usage = msg => { throw new CliError('USAGE', msg, 2); };
 const flags = {
+  'audit-sessions': ['model','check','json'],
   'compare-native': ['config','against','against-digest','native-bin','check','json'],
   'inspect-native': ['config','native-bin','digest','json'],
   inspect: ['config','json'], compare: ['config','against','json'],
@@ -72,12 +79,13 @@ function parse(args) {
     else if(!rest[i+1] || rest[i+1].startsWith('--')) usage('Missing option value. Run clawtools help.');
     else opts[key] = rest[++i];
   }
-  const needs = {'compare-native':['config'],'inspect-native':['config'],compare:['config','against'],plan:['config','model'],apply:['config','plan']}[command] ?? [];
+  const needs = {'audit-sessions':['model'],'compare-native':['config'],'inspect-native':['config'],compare:['config','against'],plan:['config','model'],apply:['config','plan']}[command] ?? [];
   for (const key of needs) if (!opts[key]) usage('Missing required --'+key+'. Run clawtools help.');
   if(command==='compare-native') {
     if(!!opts.against===!!opts['against-digest']) usage('Choose exactly one of --against FILE and --against-digest ID.');
     if(opts['against-digest'] && !/^ocsel-v1:[0-9a-f]{64}$/.test(opts['against-digest'])) usage('Use the ID from inspect-native --digest.');
   }
+  if(command==='audit-sessions' && !validReference(opts.model)) usage('Supply a qualified --model PROVIDER/MODEL.');
   return {command,opts};
 }
 // OpenClaw's documented environment selection (not runtime discovery).
@@ -144,6 +152,7 @@ async function writeNew(file, obj) {
 function human(command,r) {
   const safe = s => JSON.stringify(s); // Escape embedded control characters in human output.
   if(command==='help') return help;
+  if(command==='audit-sessions') return sessionSummary(r);
   if(command==='version') return spec.version+'\n';
   if(command==='compare-native') {
     const outcome = r.equal ? 'Default model and fallback sequence match.' : 'Default model or fallback sequence differs.';
@@ -161,10 +170,15 @@ function human(command,r) {
 const raw=process.argv.slice(2);
 try {
   const {command,opts}=parse(raw);
-  const selected=command==='help' || command==='version' ? undefined : path.resolve(opts.config ?? defaultFile());
+  const selected=command==='help' || command==='version' || command==='audit-sessions' ? undefined : path.resolve(opts.config ?? defaultFile());
   let r;
   if(command==='help') r=spec;
   else if(command==='version') r={version:spec.version};
+  else if(command==='audit-sessions') {
+    if(process.stdin.isTTY) usage('Pipe the output of openclaw sessions --json into audit-sessions.');
+    r=await auditSessions(process.stdin,opts.model);
+    if(opts.check && r.verdict!=='match') process.exitCode=r.verdict==='inconclusive'?spec.exits.inconclusive:spec.exits.drift;
+  }
   else if(command==='inspect-native') {
     const selection=await inspectNativeConfig(selected,{executable:opts['native-bin']});
     r=opts.digest ? {digest:selectionDigest(selection)} : selection;
@@ -200,7 +214,7 @@ try {
   }
   process.stdout.write(opts.json ? format(record(command,r)) : human(command,r));
 } catch(err) {
-  const known=err instanceof CliError || err instanceof ConfigError || err instanceof NativeError;
+  const known=err instanceof CliError || err instanceof ConfigError || err instanceof NativeError || err instanceof SessionError;
   const code=known?err.code:'INTERNAL'; const msg=known?err.message:'Operation failed. No diagnostic file contents are emitted.';
   process.exitCode=err instanceof CliError?err.exit:((/CONFLICT|CHANGED|STALE|LOCK/.test(code))?3:1);
   process.stderr.write(raw.includes('--json')?format({schema:spec.schema,error:{code,message:msg}}):code+': '+msg+'\n');

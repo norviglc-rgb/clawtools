@@ -59,7 +59,7 @@ const unchanged = (f,bytes) => assert.ok(read(f).equals(bytes),'file bytes chang
 const mode = f => fs.statSync(f).mode & 0o777;
 
 test('CLI machine help and version',t=>{
-  const {call}=setup(t); assert.equal(call(['help']).version,'0.4.0'); assert.equal(call(['version']).version,'0.4.0');
+  const {call}=setup(t); assert.equal(call(['help']).version,'0.5.0'); assert.equal(call(['version']).version,'0.5.0');
 });
 
 test('inspect redacts confidential values; canonical nested IDs are sorted and deduplicated',t=>{
@@ -264,7 +264,7 @@ test('invalid or absent named profile never falls back to another account config
   const {call,file,config}=setup(t),a=config('valid.json'),d=file('.openclaw');fs.mkdirSync(d);fs.copyFileSync(a,path.join(d,'openclaw.json'));
   for(const env of [{OPENCLAW_PROFILE:'../unsafe'},{OPENCLAW_PROFILE:sentinel+'/'},{OPENCLAW_CONFIG_PATH:'~other/first.json'},{OPENCLAW_STATE_DIR:'../ambiguous'}]){
     const r=call(['inspect'],1,env);assert.equal(r.code,'CONFIG_SELECTION');assert.match(r.message,/--config/);
-    assert.equal(call(['help'],0,env).version,'0.4.0');
+    assert.equal(call(['help'],0,env).version,'0.5.0');
     assert.equal(call(['inspect','--config',a],0,env).primary,'alpha/one');
   }
   const missing=call(['inspect'],1,{OPENCLAW_PROFILE:'missing'});
