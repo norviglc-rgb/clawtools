@@ -12,6 +12,8 @@
 openclaw sessions --agent main --limit all --json | clawtools audit-sessions --model lab/large
 ```
 
+**如果显示的模型和单独指定的模型互相矛盾**，报告会标出 `Conflicting selection rows`（JSON 字段 `selectionConflictRows`）。即使显示的模型全都符合预期，`--check` 也会返回 5，工作流停在 `hold`，原因是 `selection-conflict`。只有供应商和模型两个字段都明确才比较，单个标记不推测。请在 OpenClaw 对应会话里用 `/model status` 核实，是否切换由你决定。
+
 如果输出是 `Different rows: 2, 4` 和 `Override markers: 2`，说明**第 2、4 行显示的模型与预期不同，只有第 2 行带有单独指定模型或供应商的标记**。不要把这两行都当成错误，也不要因此重置所有会话。
 
 - 先核对那一行对应的会话，发送 `/model status`。如果要定位，请在本机保留同一次导出的数组顺序（序号从 1 开始）；重新导出时顺序可能已经改变。ClawTools 不打印会话、Agent、模型名或路径。**原始导出含隐私信息，不要发给他人。**

@@ -55,3 +55,7 @@ Reproduce the functional test: `node --test test/audit-sessions.test.mjs`, `npm 
 ### Bounded workflow integration
 
 0.6 exposes this check as a deterministic session-review harness. The execution adapter owns the CLI and an abort signal. A partial first page triggers one complete read; missing evidence, wrong scope, or source failure never become a pass. The three result actions need no model to interpret them. No automatic reset, policy change or billing conclusion follows. Run `node --test test/session-harness.test.mjs` for the state transitions.
+
+### When selection and display disagree
+
+[OpenClaw issue 76772](https://github.com/openclaw/openclaw/issues/76772) describes a cached displayed model different from the stored selection. [Issue 60270](https://github.com/openclaw/openclaw/issues/60270) also illustrates why a declared choice cannot establish what a turn used. These reports motivate a check, not a claim about current upstream versions or how often this occurs. When the export actually includes distinct complete provider/model pairs, keep the row positions and ask the end user to inspect the affected chat. Never fetch a transcript, change a session, infer billed usage, or infer missing fields to resolve the discrepancy.

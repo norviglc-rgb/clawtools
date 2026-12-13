@@ -75,19 +75,23 @@ export function sessionHandoff(verdict) {
 }
 
 function summarize({sessions,count,totalCount,activeMinutes},expected) {
-  const differentRows=[],unknownRows=[],overrideRows=[];
+  const differentRows=[],unknownRows=[],overrideRows=[],selectionConflictRows=[];
   sessions.forEach((row,i)=>{
     const actual=reportedModel(row);
     if(actual===null) unknownRows.push(i+1);
     else if(actual!==expected) differentRows.push(i+1);
     if(marker(row.modelOverride)||marker(row.providerOverride)) overrideRows.push(i+1);
+    // A stored choice is not proof of execution. Compare only complete, usable pairs.
+    // Retain the displayed-model counts separately so a disagreement cannot be hidden.
+    const selected=reportedModel({model:row.modelOverride,modelProvider:row.providerOverride});
+    if(actual!==null && selected!==null && actual!==selected) selectionConflictRows.push(i+1);
   });
   const omitted=totalCount-count;
   const different=differentRows.length;
   const unknown=unknownRows.length;
-  const verdict=!count||omitted||unknown?'inconclusive':different?'different':'match';
+  const verdict=!count||omitted||unknown||selectionConflictRows.length?'inconclusive':different?'different':'match';
   return {coverage:'session-list-only',verdict,handoff:sessionHandoff(verdict),activeMinutes,count,totalCount,omitted,
-    matching:count-different-unknown,different,unknown,differentRows,unknownRows,overrideRows};
+    matching:count-different-unknown,different,unknown,differentRows,unknownRows,overrideRows,selectionConflictRows};
 }
 
 export function sessionSummary(r) {
@@ -101,6 +105,8 @@ export function sessionSummary(r) {
   if(r.different) lines.push('Different rows: '+rows(r.differentRows));
   if(r.unknown) lines.push('Unknown rows: '+rows(r.unknownRows));
   if(r.overrideRows.length) lines.push('Override markers: '+rows(r.overrideRows));
+  if(r.selectionConflictRows?.length) lines.push('Conflicting selection rows: '+rows(r.selectionConflictRows)+
+    '. Display and explicit choice disagree; neither proves what ran.');
   if(r.omitted) lines.push(r.omitted+' rows omitted. Export again with --limit all.');
   if(!r.count) lines.push('No rows. Check the selected agent and activity window.');
   if(r.handoff) lines.push(r.handoff.message);
@@ -171,6 +177,7 @@ export async function reviewSessions(options) {
     if(report.omitted) reasons.push('omitted-rows');
     if(report.unknown) reasons.push('unknown-model');
     if(report.different) reasons.push('model-difference');
+    if(report.selectionConflictRows.length) reasons.push('selection-conflict');
     const action=report.verdict==='match'?'accept-list':
       report.verdict==='different'?'inspect-rows':'hold';
     return finish(action,reasons,report);

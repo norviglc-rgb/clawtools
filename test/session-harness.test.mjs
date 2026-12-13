@@ -96,3 +96,30 @@ test('unresponsive reads are aborted, never retried or treated as a clean result
   assert.equal(result.handoff.recipient,'end-user');
   assert.deepEqual(result.reasons,['read-timeout']);
 });
+
+test('a matching display with a contradictory stored choice cannot pass',async()=>{
+  for(const selected of [
+    {providerOverride:'lab',modelOverride:secret},
+    {providerOverride:secret,modelOverride:'a'},
+    {providerOverride:'lab',modelOverride:'nested/a'},
+  ]){
+    const {response,calls}=await run([list([row,{...row,...selected}])]);
+    assert.equal(response.action,'hold');
+    assert.deepEqual(response.reasons,['selection-conflict']);
+    assert.equal(response.report.matching,2);
+    assert.deepEqual(response.report.selectionConflictRows,[2]);
+    assert.equal(response.handoff.decision,'verify-evidence');
+    assert.equal(calls.length,1);
+  }
+});
+
+test('matching overrides and incomplete markers do not invent a second model identity',async()=>{
+  const {response}=await run([list([
+    {...row,providerOverride:'lab',modelOverride:'a'},
+    {...row,providerOverride:secret},
+    {...row,modelOverride:secret},
+  ])]);
+  assert.equal(response.action,'accept-list');
+  assert.deepEqual(response.report.selectionConflictRows,[]);
+  assert.deepEqual(response.report.overrideRows,[1,2,3]);
+});

@@ -14,6 +14,8 @@ Choose one agent and its expected provider/model. The first command is OpenClaw'
 openclaw sessions --agent main --limit all --json | clawtools audit-sessions --model lab/large
 ```
 
+If the display and a complete explicit provider/model choice disagree, the check stops with **Conflicting selection rows** (JSON `selectionConflictRows`). It preserves the display counts, but `--check` returns 5 and the harness returns `hold` with `selection-conflict`. A lone override marker is not a second model identity. Inspect the affected chat in OpenClaw before deciding. Nothing is switched automatically.
+
 If the report says **Different rows: 2, 4** and **Override markers: 2**, both reported models differ from the target, but only row 2 carries a model or provider override marker. This does **not** prove who chose it, what executed, or what was billed. Use [`/model status`](https://docs.openclaw.ai/cli/models) in the relevant chat. If fresh chats remember the last model, check [`gateway.controlUi.newSessionModelDefaults`](https://docs.openclaw.ai/gateway/config-gateway): `configured` follows configured defaults on fresh drafts; `last-used` remembers a pick. Neither changes existing conversations.
 
 For automation add `--check --json`. Read stdout for all three verdicts: **0** all displayed selections match, **4** at least one differs, **5** inconclusive (empty, truncated or unknown rows; takes priority over 4). Known differences remain in `differentRows`. Without `--check` all three exit 0. Invalid exports fail on stderr. Upstream `--active 120` restricts the conclusion to that activity window. Use `--all-agents` only when all agents should share one target.
@@ -46,9 +48,9 @@ The caller owns the trusted installation, environment, adapter and cancellation.
 
 | Action | Reason codes | Meaning |
 | --- | --- | --- |
-| `accept-list` | none | Complete nonempty listing; all displayed references match. Not an inference guarantee. |
+| `accept-list` | none | Complete nonempty listing; all displayed references match without conflicting explicit pairs. Not an inference guarantee. |
 | `inspect-rows` | `model-difference` | Review the named row positions and override markers locally. Never reset implicitly. |
-| `hold` | `empty-list`, `omitted-rows`, `unknown-model` (possibly with `model-difference`) | Insufficient evidence. Preserve known differences, never call this a pass. |
+| `hold` | `empty-list`, `omitted-rows`, `unknown-model`, `selection-conflict` (possibly with `model-difference`) | Insufficient evidence. Preserve known differences, never call this a pass. |
 | `hold` | `invalid-request`, `wrong-scope`, `invalid-export`, `export-too-large`, `source-unavailable`, `read-timeout` | Review adapter/input. No old data or arbitrary exception text is returned. |
 
 The CLI (`result.handoff` or `error.handoff`) and SDK (`handoff`) return a display-only decision for the **end user**: `recipient: "end-user"`, `surface: "OpenClaw"`, `automaticChange: false`, a message, a documentation link and a decision. Show `review-selection` locally for confirmed differences. For `verify-evidence`, check the input first; do not propose changing models based on missing evidence. A match gives `null`. The host must not execute the message as a command, open a maintainer ticket, or bind a result to `apply`.
