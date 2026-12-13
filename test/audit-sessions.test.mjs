@@ -36,7 +36,7 @@ function run(data,exit,args=standard,human=false){
 }
 
 test('old selections and override markers are separate; no identifiers leave the report',()=>{
-  const sessions=[row,{...row,modelOverride:'a'}, {...row,model:'b',providerOverride:'acme',modelOverride:marker},
+  const sessions=[row,{...row,modelOverride:'a'}, {...row,model:'b',providerOverride:'acme',modelOverride:'b'},
     {...row,modelProvider:'different'}, {...row,model:'old',agentRuntime:{notes:marker}}];
   const r=run(report(sessions,{activeMinutes:180}),4);
   assert.equal(r.verdict,'different');
@@ -121,4 +121,24 @@ test('human summary explains row numbering, limited coverage and next action',()
   assert.match(t,/--limit all/);
   assert.match(t,/\/model status/);
   assert.match(t,/not proof/i);
+});
+
+test('explicit contradictory model pairs stop a clean check without disclosing the selected model',()=>{
+  const input=report([{...row,modelOverride:marker,providerOverride:'acme'}]);
+  const r=run(input,5);
+  assert.equal(r.verdict,'inconclusive');
+  assert.equal(r.matching,1);
+  assert.deepEqual(r.selectionConflictRows,[1]);
+  assert.equal(r.handoff.decision,'verify-evidence');
+  const out=run(input,5,standard,true);
+  assert.match(out,/Conflicting selection rows: 1/);
+});
+
+test('a conflict keeps all observed differences but never picks a winner',()=>{
+  const r=run(report([{...row,model:'b',providerOverride:'acme',modelOverride:marker},row]),5);
+  assert.deepEqual(r.differentRows,[1]);
+  assert.deepEqual(r.selectionConflictRows,[1]);
+  assert.deepEqual(r.overrideRows,[1]);
+  assert.equal(r.verdict,'inconclusive');
+  assert.equal(r.handoff.automaticChange,false);
 });
